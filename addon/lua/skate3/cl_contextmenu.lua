@@ -194,6 +194,7 @@ local SETTINGS = {
 	{ "Camera side", "skate3_camera_side", { { "Automatic", "auto" }, { "Left", "left" }, { "Right", "right" } } },
 	{ "Volume", "skate3_volume", { { "0%", "0" }, { "25%", "0.25" }, { "50%", "0.5" }, { "75%", "0.75" }, { "100%", "1" } }, number = true },
 	{ "Trick score", "skate3_score_hud", ONOFF },
+	{ "Flick-it stick", "skate3_ui_flickit", ONOFF },
 	{ "Look", "skate3_ui_style", { { "Skate 3", "skate3" }, { "Minimal", "minimal" }, { "Half-Life 2", "hl2" } } },
 	{ "Button pictures", "skate3_ui_glyphs", { { "Automatic", "auto" }, { "Xbox", "xbox" }, { "PlayStation", "playstation" } } },
 	{ "Score beside the skater", "skate3_ui_world", ONOFF },

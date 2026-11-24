@@ -125,6 +125,13 @@ function UI.BeginBottomLeft()
 	return s
 end
 
+-- Pinned to the bottom right (the flick-it stick).
+function UI.BeginBottomRight()
+	local s = math.min(ScrH() / 720, ScrW() / 1280)
+	UI.Begin(ScrW() - 1280 * s, ScrH() - 720 * s, s)
+	return s
+end
+
 function UI.BeginTopLeft()
 	local s = math.min(ScrH() / 720, ScrW() / 1280)
 	UI.Begin(0, 0, s)
