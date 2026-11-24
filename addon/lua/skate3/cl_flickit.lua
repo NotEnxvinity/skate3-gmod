@@ -69,30 +69,46 @@ function FlickIt.State() return stick.x, stick.y, #trail, alpha end
 -- Drawing
 ---------------------------------------------------------------------------
 
+-- The drawing reuses its vertex tables: a fresh table per vertex every frame
+-- is the kind of throwaway memory that made Lua's cleanup freeze the game.
+local DISC_N, RING_N = 32, 48
+local discPoly, ringQuads, segQuad = {}, {}, {}
+local discCos, discSin, ringCos, ringSin = {}, {}, {}, {}
+for i = 0, DISC_N - 1 do
+	local t = i / DISC_N * math.pi * 2
+	discCos[i + 1], discSin[i + 1] = math.cos(t), math.sin(t)
+	discPoly[i + 1] = { x = 0, y = 0 }
+end
+for i = 0, RING_N do
+	local t = i / RING_N * math.pi * 2
+	ringCos[i + 1], ringSin[i + 1] = math.cos(t), math.sin(t)
+end
+for i = 1, RING_N do
+	ringQuads[i] = { { x = 0, y = 0 }, { x = 0, y = 0 }, { x = 0, y = 0 }, { x = 0, y = 0 } }
+end
+for i = 1, 4 do segQuad[i] = { x = 0, y = 0 } end
+
 local function Disc(cx, cy, r, color, a)
-	local poly = {}
-	for i = 0, 31 do
-		local t = i / 32 * math.pi * 2
-		poly[#poly + 1] = { x = cx + math.cos(t) * r, y = cy + math.sin(t) * r }
+	for i = 1, DISC_N do
+		local v = discPoly[i]
+		v.x, v.y = cx + discCos[i] * r, cy + discSin[i] * r
 	end
 	surface.SetDrawColor(color.r, color.g, color.b, (color.a or 255) * a)
 	draw.NoTexture()
-	surface.DrawPoly(poly)
+	surface.DrawPoly(discPoly)
 end
 
 local function Ring(cx, cy, inner, outer, color, a)
 	surface.SetDrawColor(color.r, color.g, color.b, (color.a or 255) * a)
 	draw.NoTexture()
-	local n = 48
-	for i = 0, n - 1 do
-		local a0, a1 = i / n * math.pi * 2, (i + 1) / n * math.pi * 2
-		local c0, s0, c1, s1 = math.cos(a0), math.sin(a0), math.cos(a1), math.sin(a1)
-		surface.DrawPoly({
-			{ x = cx + c0 * outer, y = cy + s0 * outer },
-			{ x = cx + c1 * outer, y = cy + s1 * outer },
-			{ x = cx + c1 * inner, y = cy + s1 * inner },
-			{ x = cx + c0 * inner, y = cy + s0 * inner },
-		})
+	for i = 1, RING_N do
+		local c0, s0, c1, s1 = ringCos[i], ringSin[i], ringCos[i + 1], ringSin[i + 1]
+		local q = ringQuads[i]
+		q[1].x, q[1].y = cx + c0 * outer, cy + s0 * outer
+		q[2].x, q[2].y = cx + c1 * outer, cy + s1 * outer
+		q[3].x, q[3].y = cx + c1 * inner, cy + s1 * inner
+		q[4].x, q[4].y = cx + c0 * inner, cy + s0 * inner
+		surface.DrawPoly(q)
 	end
 end
 
@@ -102,13 +118,15 @@ local function Segment(x0, y0, x1, y1, w)
 	local len = math.sqrt(dx * dx + dy * dy)
 	if len < 0.01 then return end
 	local nx, ny = -dy / len * w / 2, dx / len * w / 2
-	surface.DrawPoly({
-		{ x = x0 + nx, y = y0 + ny },
-		{ x = x1 + nx, y = y1 + ny },
-		{ x = x1 - nx, y = y1 - ny },
-		{ x = x0 - nx, y = y0 - ny },
-	})
+	local q = segQuad
+	q[1].x, q[1].y = x0 + nx, y0 + ny
+	q[2].x, q[2].y = x1 + nx, y1 + ny
+	q[3].x, q[3].y = x1 - nx, y1 - ny
+	q[4].x, q[4].y = x0 - nx, y0 - ny
+	surface.DrawPoly(q)
 end
+
+local NUB_EDGE = Color(0, 0, 0, 150)
 
 -- Each look's colours: the gate, its rim, the rim lit at the edge, the trail
 -- and the nub.
@@ -197,7 +215,7 @@ function FlickIt.Draw(pose)
 
 	-- The nub, with a dark edge so it reads over any map.
 	local nx, ny = cx + stick.x * reach, cy - stick.y * reach
-	Disc(nx, ny, nubR + 1.5 * s, Color(0, 0, 0, 150), a)
+	Disc(nx, ny, nubR + 1.5 * s, NUB_EDGE, a)
 	Disc(nx, ny, nubR, look.nub, a)
 end
 
