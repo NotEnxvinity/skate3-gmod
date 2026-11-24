@@ -18,7 +18,7 @@ local Keyboard = S3GM_Keyboard -- loaded just before this file
 
 -- What "Reset these to defaults" puts back.
 local DEFAULTS = { "skate3_stance", "skate3_camera", "skate3_camera_offset", "skate3_camera_side", "skate3_retail_audio", "skate3_sounds", "skate3_bail_sounds", "skate3_footsteps",
-	"skate3_volume", "skate3_score_hud", "skate3_score_style", "skate3_ui_style", "skate3_ui_crisp", "skate3_ui_glyphs", "skate3_ui_world", "skate3_menu", "skate3_marker_static", "skate3_marker_static_sound", "skate3_hud", "skate3_melee", "skate3_update_notices", "skate3_hom_look", "skate3_ui_hd" }
+	"skate3_volume", "skate3_score_hud", "skate3_ui_flickit", "skate3_score_style", "skate3_ui_style", "skate3_ui_crisp", "skate3_ui_glyphs", "skate3_ui_world", "skate3_menu", "skate3_marker_static", "skate3_marker_static_sound", "skate3_hud", "skate3_melee", "skate3_update_notices", "skate3_hom_look", "skate3_ui_hd" }
 for _, p in ipairs(Boards.PARTS) do
 	DEFAULTS[#DEFAULTS + 1] = p.look
 	DEFAULTS[#DEFAULTS + 1] = p.color
@@ -162,6 +162,8 @@ hook.Add("PopulateToolMenu", "skate3_menu", function()
 		panel:NumSlider("Volume", "skate3_volume", 0, 1, 2)
 
 		panel:CheckBox("Show the trick score", "skate3_score_hud")
+		panel:CheckBox("Show the flick-it stick (bottom right)", "skate3_ui_flickit")
+		panel:ControlHelp("Your trick stick (right stick, or the mouse on the keyboard) with a short trail of your flick, while you're on the board.")
 		Choices(panel, "Interface look", "skate3_ui_style", {
 			{ "Skate 3 (from your disc)", "skate3" },
 			{ "Minimal", "minimal" },

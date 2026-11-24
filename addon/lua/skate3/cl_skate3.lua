@@ -6,6 +6,7 @@ local Skater = include("skate3/cl_skater.lua")
 local Sounds = include("skate3/cl_sounds.lua")
 local Score = include("skate3/cl_score.lua")
 local Gestures = include("skate3/cl_gestures.lua")
+local FlickIt = include("skate3/cl_flickit.lua")
 local Menu = include("skate3/cl_contextmenu.lua")
 -- Hall of Meat's X-ray skeleton is posed like the body the skater shows.
 Score.Meat.Body = Skater.BodyEntity
@@ -614,6 +615,8 @@ hook.Add("Think", "skate3_step", function()
 	-- takes L1 from it, so mach 1 works as ever). It says when it took the
 	-- skater to their marker, which restarts the ride.
 	local input = skate3.GetInput and skate3.GetInput()
+	-- The flick-it stick shows the trick stick as the simulation got it.
+	FlickIt.Feed(input, analog, now)
 	if Menu.Update(now, pose, bit.bor(input and input.buttons or 0, Keyboard.buttons)) then return end
 	if not skip.pose or not pose then pose = Perf.Time("get pose", skate3.GetPose) or pose end
 	if pose and staleTick and pose.tick == staleTick and RealTime() < staleUntil then pose = nil end
@@ -745,6 +748,7 @@ end)
 hook.Add("HUDPaint", "skate3_score", function()
 	if active and pose and not Skater.Skip.score then
 		Score.Draw(pose)
+		FlickIt.Draw(pose)
 		Menu.Draw(pose)
 	end
 end)
