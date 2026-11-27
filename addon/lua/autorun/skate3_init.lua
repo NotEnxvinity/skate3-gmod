@@ -16,6 +16,10 @@ CreateConVar("skate3_player_collision_speed", "4", FCVAR_ARCHIVE + FCVAR_REPLICA
 	"How fast two players must close in on each other to crash, in metres a second (about 3.6 km/h each)", 0.5, 50)
 CreateConVar("skate3_player_hits", "1", FCVAR_ARCHIVE + FCVAR_REPLICATED + FCVAR_NOTIFY,
 	"Players on foot with the board can punch and swing it at other players (1 on, 0 off)")
+CreateConVar("skate3_npc_hits", "1", FCVAR_ARCHIVE + FCVAR_REPLICATED,
+	"Players on foot can punch and smack NPCs too: hold R1 near one (1 on, 0 off)")
+CreateConVar("skate3_npc_hit_damage", "10", FCVAR_ARCHIVE + FCVAR_REPLICATED,
+	"Health a punch takes from an NPC; a board smack takes twice (0 = they're only knocked back)", 0, 200)
 CreateConVar("skate3_hit_damage", "0", FCVAR_ARCHIVE + FCVAR_REPLICATED,
 	"Health a punch takes; a board swing takes twice and a crash with a walking player the same (0 = hits don't hurt, the default)", 0, 100)
 

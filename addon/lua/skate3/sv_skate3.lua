@@ -314,6 +314,8 @@ local cv_collision = GetConVar("skate3_player_collision")
 local cv_collisionSpeed = GetConVar("skate3_player_collision_speed")
 local cv_hits = GetConVar("skate3_player_hits")
 local cv_hitDamage = GetConVar("skate3_hit_damage")
+local cv_npcHits = GetConVar("skate3_npc_hits")
+local cv_npcDamage = GetConVar("skate3_npc_hit_damage")
 
 -- kind 0 punch, 1 board swing, 2 crash. reach: how far apart the two may be
 -- (units); gap: the least time between two from one player; push and lift:
@@ -338,19 +340,37 @@ net.Receive("skate3_hit", function(_, attacker)
 	local kind, victim, closing = net.ReadUInt(2), net.ReadEntity(), net.ReadFloat()
 	local def = HITS[kind]
 	if not def or not attacker.Skate3 or not attacker:Alive() then return end
-	if not IsValid(victim) or not victim:IsPlayer() or victim == attacker or not victim:Alive() then return end
+	if not IsValid(victim) or victim == attacker then return end
+	-- NPCs and nextbots can be punched and smacked (not crashed into).
+	local npc = not victim:IsPlayer()
+	if npc then
+		if kind == 2 or not cv_npcHits:GetBool() then return end
+		if not (victim:IsNPC() or victim:IsNextBot()) or victim:Health() <= 0 then return end
+	elseif not victim:Alive() then return end
 	if not (closing == closing) then return end
-	if not (kind == 2 and cv_collision:GetBool() or kind ~= 2 and cv_hits:GetBool()) then return end
+	if not (kind == 2 and cv_collision:GetBool() or kind ~= 2 and (npc or cv_hits:GetBool())) then return end
 	-- A crash with another skater is theirs to bail from, nothing to add.
 	if kind == 2 and victim.Skate3 then return end
 	local now = CurTime()
 	attacker.skate3HitAt = attacker.skate3HitAt or {}
-	if now - (attacker.skate3HitAt[kind] or -10) < def.gap then return end
-	if attacker:GetPos():Distance(victim:GetPos()) > def.reach + HIT_SLACK then return end
-	attacker.skate3HitAt[kind] = now
+	-- One board smack can reach up to three, all arriving together.
+	local last = attacker.skate3HitAt[kind] or -10
+	if now - last < def.gap then
+		if now - last > 0.05 or (attacker.skate3HitCount or 0) >= 3 then return end
+		attacker.skate3HitCount = (attacker.skate3HitCount or 0) + 1
+	else
+		attacker.skate3HitCount = 1
+	end
+	local extra = 0
+	if npc then
+		local mins, maxs = victim:OBBMins(), victim:OBBMaxs()
+		extra = math.max(math.max(maxs.x - mins.x, maxs.y - mins.y) * 0.5 - 16, 0)
+	end
+	if attacker:GetPos():Distance(victim:GetPos()) > def.reach + HIT_SLACK + extra then return end
+	if attacker.skate3HitCount == 1 then attacker.skate3HitAt[kind] = now end
 	-- Servers that keep players from hurting each other (Sandbox's
 	-- sbox_playershurtplayers 0) keep punches, swings and shoves off them too.
-	if victim:HasGodMode() or hook.Run("PlayerShouldTakeDamage", victim, attacker) == false then return end
+	if not npc and (victim:HasGodMode() or hook.Run("PlayerShouldTakeDamage", victim, attacker) == false) then return end
 
 	local away = victim:GetPos() - attacker:GetPos()
 	away.z = 0
@@ -361,7 +381,7 @@ net.Receive("skate3_hit", function(_, attacker)
 	local sounds = HIT_SOUNDS[kind]
 	victim:EmitSound(sounds[math.random(#sounds)], 75, math.random(94, 106))
 
-	local damage = cv_hitDamage:GetFloat() * def.damage
+	local damage = (npc and cv_npcDamage or cv_hitDamage):GetFloat() * def.damage
 	if kind == 2 then damage = damage * math.Clamp(closing / math.max(cv_collisionSpeed:GetFloat(), 0.5), 1, 3) end
 	if damage > 0 then
 		local dmg = DamageInfo()
@@ -373,10 +393,13 @@ net.Receive("skate3_hit", function(_, attacker)
 		dmg:SetDamageForce(away * 1000)
 		dmg:SetDamagePosition(victim:GetPos())
 		victim:TakeDamageInfo(dmg)
-		if not victim:Alive() then return end
+		if npc and victim:Health() <= 0 or not npc and not victim:Alive() then return end
 	end
 
-	if victim.Skate3 then
+	if npc then
+		-- Knocked back a little; a nextbot moves itself, so it only takes the hit.
+		if victim:IsNPC() then victim:SetVelocity(away * def.push * 0.6 + Vector(0, 0, def.lift * 0.5)) end
+	elseif victim.Skate3 then
 		-- Their game takes them off the board.
 		net.Start("skate3_hit")
 		net.WriteEntity(attacker)

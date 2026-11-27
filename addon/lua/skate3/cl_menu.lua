@@ -206,8 +206,8 @@ hook.Add("PopulateToolMenu", "skate3_menu", function()
 		})
 		panel:ControlHelp("The skeleton is Skate 3's own Hall of Meat model, made from your disc by the setup: run the S3GM setup again after updating if it isn't there yet (until then you get the X-ray lines).")
 
-		panel:CheckBox("Punch and smack other players", "skate3_melee")
-		panel:ControlHelp("On foot, B or R1 (F or Ctrl): punches, or a smack with the board when you hold it. Skaters who run into each other bail.")
+		panel:CheckBox("Punch and smack players and NPCs", "skate3_melee")
+		panel:ControlHelp("On foot, hold R1 (Ctrl) like in Skate 3: you punch whoever is in front of you, or smack them with the board when you hold it. B (F) throws one swing. Skaters who run into each other bail.")
 		-- Server settings: the host's to change (a dedicated server sets them in its config).
 		if game.SinglePlayer() or LocalPlayer():IsListenServerHost() then
 			panel:CheckBox("Server: skaters crash into other players", "skate3_player_collision")
@@ -215,6 +215,8 @@ hook.Add("PopulateToolMenu", "skate3_menu", function()
 			panel:CheckBox("Server: punches and board swings", "skate3_player_hits")
 			panel:NumSlider("Server: health a punch takes", "skate3_hit_damage", 0, 50, 0)
 			panel:ControlHelp("0 health means hits don't hurt, they just knock people over.")
+			panel:CheckBox("Server: punches and smacks hit NPCs", "skate3_npc_hits")
+			panel:NumSlider("Server: health a punch takes from an NPC", "skate3_npc_hit_damage", 0, 100, 0)
 		end
 
 		BoardChoices(panel)
