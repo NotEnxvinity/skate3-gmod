@@ -6,13 +6,13 @@
 -- under gravity until the path meets the world. Worked out again every
 -- simulation step, so the tumble's own pushes keep it honest.
 --
--- skate3_bail_target: 1 every bail through the air (the default), 2 only with
--- Hall of Meat on, 0 never.
+-- skate3_bail_target: 2 only with Hall of Meat on (the default: retail shows
+-- it only there, Enx says), 1 every bail through the air, 0 never.
 
 local Target = {}
 
-local cv = CreateClientConVar("skate3_bail_target", "1", true, false,
-	"Bail target: a bullseye where a bail through the air will land (1 every bail, 2 only in Hall of Meat, 0 off)", 0, 2)
+local cv = CreateClientConVar("skate3_bail_target", "2", true, false,
+	"Bail target: a bullseye where a bail through the air will land (2 only in Hall of Meat, the default, as Skate 3; 1 every bail; 0 off)", 0, 2)
 
 local UNITS = 39.37 -- map units per metre
 local GRAVITY = 9.8 * UNITS -- the bail's ragdoll falls at the engine's 9.8 m/s/s
