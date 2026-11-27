@@ -49,6 +49,7 @@ if SERVER then
 	AddCSLuaFile("skate3/cl_score_skate3.lua")
 	AddCSLuaFile("skate3/cl_score_spin.lua")
 	AddCSLuaFile("skate3/cl_flickit.lua")
+	AddCSLuaFile("skate3/cl_bail_target.lua")
 	AddCSLuaFile("skate3/cl_update.lua")
 	AddCSLuaFile("skate3/cl_menu.lua")
 	AddCSLuaFile("skate3/cl_props.lua")
