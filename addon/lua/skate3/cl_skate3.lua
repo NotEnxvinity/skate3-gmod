@@ -7,6 +7,7 @@ local Sounds = include("skate3/cl_sounds.lua")
 local Score = include("skate3/cl_score.lua")
 local Gestures = include("skate3/cl_gestures.lua")
 local FlickIt = include("skate3/cl_flickit.lua")
+local BailTarget = include("skate3/cl_bail_target.lua")
 local Menu = include("skate3/cl_contextmenu.lua")
 -- Hall of Meat's X-ray skeleton is posed like the body the skater shows.
 Score.Meat.Body = Skater.BodyEntity
@@ -635,6 +636,7 @@ hook.Add("Think", "skate3_step", function()
 	UpdateOffset(drawn or pose, FrameTime())
 	Perf.Time("body", Skater.UpdateModel, drawn)
 	if not skip.net then WatchBail(now, pose) end
+	BailTarget.Update(pose, LocalPlayer(), Score.Meat.Enabled())
 	if skip.sounds then Sounds.Stop() else Perf.Time("sounds", Sounds.Update, LocalPlayer(), pose, Skater.BoardPos(pose)) end
 	if pose and now >= nextSend and not skip.net then
 		Perf.Begin("net send")
@@ -727,6 +729,15 @@ end)
 hook.Add("PostDrawTranslucentRenderables", "skate3_score", function(_, skybox)
 	if skybox or not active or not pose or Skater.Skip.score then return end
 	Score.DrawWorld(V(pose.pos))
+end)
+
+hook.Add("PostDrawTranslucentRenderables", "skate3_bail_target", function(depth, skybox)
+	if depth or skybox then return end
+	if not active then
+		BailTarget.Reset()
+		return
+	end
+	BailTarget.Draw()
 end)
 
 hook.Add("PostDrawTranslucentRenderables", "skate3_rails", function(_, skybox)
