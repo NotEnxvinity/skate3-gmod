@@ -615,8 +615,9 @@ hook.Add("Think", "skate3_step", function()
 	-- takes L1 from it, so mach 1 works as ever). It says when it took the
 	-- skater to their marker, which restarts the ride.
 	local input = skate3.GetInput and skate3.GetInput()
-	-- The flick-it stick shows the trick stick as the simulation got it.
-	FlickIt.Feed(input, analog, now)
+	-- The flick-it widget: the trick stick as the simulation got it, and the
+	-- trick the engine called from it.
+	FlickIt.Feed(input, analog, now, pose)
 	if Menu.Update(now, pose, bit.bor(input and input.buttons or 0, Keyboard.buttons)) then return end
 	if not skip.pose or not pose then pose = Perf.Time("get pose", skate3.GetPose) or pose end
 	if pose and staleTick and pose.tick == staleTick and RealTime() < staleUntil then pose = nil end
