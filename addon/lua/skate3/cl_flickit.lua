@@ -1,37 +1,52 @@
--- The flick-it widget, bottom right. In the Skate 3 look it is the game's own
--- Trick Analyzer (pause menu, Learn and On Screen Help), drawn from the
--- player's disc by setup: the stick well with its "RS" bubble, and for each
--- trick the arrow of the flick that does it (56 of them, from the disc's
--- gesture_item movie), mirrored for a goofy or switch skater the way the game
--- mirrors the flicks. A new trick's arrow pops in big and settles, the way the
--- analyzer's own gestureOn clip does, then stays in the well until the next.
+-- The flick-it widget: Skate 3's Trick Analyzer (pause menu, Learn, On
+-- Screen Help), drawn as the retail game does, read off Enx's capture of it:
+-- a round stick well at the bottom of the screen (the analyzer movie's own
+-- spot, centre 640, 571.5 of the 1280x720 canvas) in which an orange line
+-- draws the path the trick stick takes, and, when the flick makes a trick,
+-- the disc's white arrow for that trick pops in over it (1.75x and faint,
+-- settling to 1.5x in 6 frames, the analyzer's gestureOn clip). Line and arrow
+-- stay until the skater lands (or a few seconds pass), then both clear.
 --
--- Without the disc's art (or in the minimal and Half-Life 2 looks) it is a
--- drawn gate instead: a nub where the trick stick is and, after a trick, the
--- line the stick drew for it, held until the next one.
--- skate3_ui_flickit 0 turns it off.
+-- The well and the 56 trick arrows come from the player's disc (setup makes
+-- them: trickanalyser and gesture_item). The arrows are drawn for a regular
+-- skater; goofy or riding switch mirrors them, as the game mirrors flicks.
+-- Without the disc's art, or in the minimal and Half-Life 2 looks, a drawn
+-- gate shows the same line.
+--
+-- skate3_ui_flickit 0 turns it off; skate3_ui_flickit_pos right moves it to
+-- the bottom right corner.
 
 local UI = S3GM_UI
 
 local FlickIt = {}
 
 local cv_on = CreateClientConVar("skate3_ui_flickit", "1", true, false,
-	"Show the flick-it stick in the bottom right while skating (1 on, 0 off)")
+	"Show the flick-it Trick Analyzer while skating (1 on, 0 off)")
+local cv_pos = CreateClientConVar("skate3_ui_flickit_pos", "center", true, false,
+	"Where the Trick Analyzer sits: center (bottom middle, where Skate 3 has it) or right (bottom right)")
 
--- How long the trail is (seconds) and the most points it keeps: long enough
--- for a 360 flip's whole scoop, which the trick's name follows.
-local TRAIL, MAX_POINTS = 0.5, 64
--- Below this the stick counts as resting: no trail, nub in the middle.
+-- Below this the stick counts as resting.
 local DEADZONE = 0.08
-local FADE = 0.25 -- seconds to fade in or out
+-- Resting this long ends a path: the next push starts a new one. (An ollie's
+-- pull back and flick up crosses the middle quicker than this.)
+local REST_SPLIT = 0.25
+local MAX_POINTS = 240
+local FADE = 0.25 -- seconds for the whole widget to fade in or out
+local FRAME = 0.016
+-- The arrow's pop (the analyzer's gestureOn clip) and how it goes.
+local POP_IN, POP_FROM, POP_TO = 6 * FRAME, 1.75, 1.5
+local CLEAR_OUT = 6 * FRAME
+-- Line and arrow clear this long after landing, or after this long at most
+-- (grinds, reverts and anything that never leaves the ground).
+local AFTER_LANDING, LONGEST = 0.4, 2.5
 
 local stick = { x = 0, y = 0 }
-local trail = {} -- { t, x, y }, oldest first
+local path = {} -- { x, y } stick positions, -1..1, up is +y
+local restSince = 0
 local alpha, lastDraw = 0, nil
--- The last trick: its gesture (the disc's g_<name>, nil if the disc has no
--- arrow for it), whether the arrow is mirrored, when it came in, and the line
--- the stick drew for it (the drawn gate's).
-local shown = { gesture = nil, mirror = false, at = -math.huge, line = nil }
+-- The trick's arrow: the disc's g_<name>, mirrored or not, when it came in,
+-- whether the skater has been in the air since, and when it clears.
+local arrow = nil
 local lastLabel, lastCount
 
 -- One axis of the pad (XInput's signed 16 bits) as -1..1.
@@ -48,37 +63,22 @@ local function Dead(x, y)
 	return x * k, y * k
 end
 
--- This frame's trick stick: the pad's (from skate3.GetInput) and the
--- keyboard's (analog[3], analog[4]), whichever of each axis is pushed
--- further, the way the module merges them for the simulation. Up is +y.
-function FlickIt.Feed(input, analog, now, pose)
-	local px, py = 0, 0
-	if input then px, py = Axis(input.rx), Axis(input.ry) end
-	local kx, ky = analog and analog[3] or 0, analog and analog[4] or 0
-	local x = math.abs(kx) > math.abs(px) and kx or px
-	local y = math.abs(ky) > math.abs(py) and ky or py
-	x, y = Dead(x, y)
-	stick.x, stick.y = x, y
-	now = now or RealTime()
-	if x ~= 0 or y ~= 0 then
-		trail[#trail + 1] = { now, x, y }
-		if #trail > MAX_POINTS then table.remove(trail, 1) end
-	end
-	while trail[1] and now - trail[1][1] > TRAIL do table.remove(trail, 1) end
-	if pose then FlickIt.Watch(pose, now) end
-end
-
 function FlickIt.Reset()
 	stick.x, stick.y = 0, 0
-	trail = {}
+	path = {}
+	restSince = 0
 	alpha, lastDraw = 0, nil
-	shown = { gesture = nil, mirror = false, at = -math.huge, line = nil }
+	arrow = nil
 	lastLabel, lastCount = nil, nil
 end
 
--- What the widget has now, for tests: the stick and how many trail points.
-function FlickIt.State() return stick.x, stick.y, #trail, alpha end
-function FlickIt.Shown() return shown.gesture, shown.mirror, shown.line and #shown.line or 0 end
+-- For tests: the stick, how many points the line has, the widget's opacity.
+function FlickIt.State() return stick.x, stick.y, #path, alpha end
+-- For tests: the arrow shown (nil for none) and whether it is mirrored.
+function FlickIt.Shown()
+	if not arrow then return nil, false, #path end
+	return arrow.gesture, arrow.mirror, #path
+end
 
 ---------------------------------------------------------------------------
 -- Which arrow a trick is done with
@@ -160,31 +160,77 @@ function FlickIt.Gesture(label)
 	return "g_ollie_" .. name, mirror
 end
 
+
 -- Natural stance: the same reading as the score's (cl_score.lua).
 local function Goofy()
 	local want = GetConVar("skate3_stance")
 	return not want or want:GetString() ~= "regular"
 end
 
--- Each step: a new trick from the engine (pose.score's label or its counter
--- changed) takes the widget's arrow, and the stick's line for the drawn gate.
+local function Clear()
+	arrow = nil
+	path = {}
+end
+
+-- A new trick from the engine (pose.score's label or its counter changed)
+-- brings its arrow in; landing clears line and arrow a moment later.
 function FlickIt.Watch(pose, now)
 	local sc = pose and pose.score
 	if not sc then return end
 	local label, count = sc.trick or "", sc.tricks
 	local new = label ~= "" and (label ~= lastLabel or (count ~= nil and count ~= lastCount))
 	lastLabel, lastCount = label, count
-	if not new then return end
-	local gesture, mirror = FlickIt.Gesture(label)
-	-- The game draws the arrows for a regular skater and flips them for the
-	-- other stance: goofy, or riding switch.
-	local switch = sc.switch or sc.takeoff_switch
-	if Goofy() ~= (switch and true or false) then mirror = not mirror end
-	-- A manual, a grab, a powerslide: keep the last flip's arrow.
-	if not gesture then return end
-	local line = {}
-	for i, p in ipairs(trail) do line[i] = { p[2], p[3] } end
-	shown = { gesture = gesture, mirror = mirror, at = now or RealTime(), line = #line >= 2 and line or nil }
+	if new then
+		local gesture, mirror = FlickIt.Gesture(label)
+		if gesture then
+			-- The game draws the arrows for a regular skater and flips them
+			-- for the other stance: goofy, or riding switch.
+			local switch = sc.switch or sc.takeoff_switch
+			if Goofy() ~= (switch and true or false) then mirror = not mirror end
+			arrow = { gesture = gesture, mirror = mirror, at = now, air = sc.air and true or false,
+				clear = now + LONGEST }
+		end
+	end
+	if arrow then
+		if sc.air then
+			arrow.air = true
+		elseif arrow.air then
+			arrow.air = false
+			arrow.clear = math.min(arrow.clear, now + AFTER_LANDING)
+		end
+		if now >= arrow.clear + CLEAR_OUT then Clear() end
+	end
+end
+
+-- Each step: this frame's trick stick (the pad's, from skate3.GetInput, and
+-- the keyboard's analog[3], analog[4], whichever of each axis is pushed
+-- further, the way the module merges them for the simulation), onto the line.
+function FlickIt.Feed(input, analog, now, pose)
+	now = now or RealTime()
+	local px, py = 0, 0
+	if input then px, py = Axis(input.rx), Axis(input.ry) end
+	local kx, ky = analog and analog[3] or 0, analog and analog[4] or 0
+	local x = math.abs(kx) > math.abs(px) and kx or px
+	local y = math.abs(ky) > math.abs(py) and ky or py
+	x, y = Dead(x, y)
+	-- On foot the right stick is the camera's: the well shows, empty.
+	if pose and pose.state and pose.state:find("^Biped") then x, y = 0, 0 end
+	stick.x, stick.y = x, y
+	if x ~= 0 or y ~= 0 then
+		-- A push after a rest starts a new line (the arrow's line stays put
+		-- until it clears).
+		if not arrow then
+			if restSince and now - restSince >= REST_SPLIT then path = {} end
+			local last = path[#path]
+			if not last or math.abs(last[1] - x) + math.abs(last[2] - y) > 0.01 then
+				if #path < MAX_POINTS then path[#path + 1] = { x, y } end
+			end
+		end
+		restSince = nil
+	elseif not restSince then
+		restSince = now
+	end
+	if pose then FlickIt.Watch(pose, now) end
 end
 
 ---------------------------------------------------------------------------
@@ -235,7 +281,7 @@ local function Ring(cx, cy, inner, outer, color, a)
 	end
 end
 
--- A thick line from (x0, y0) to (x1, y1), width w.
+-- A thick line from (x0, y0) to (x1, y1), width w, round where pieces meet.
 local function Segment(x0, y0, x1, y1, w)
 	local dx, dy = x1 - x0, y1 - y0
 	local len = math.sqrt(dx * dx + dy * dy)
@@ -249,66 +295,42 @@ local function Segment(x0, y0, x1, y1, w)
 	surface.DrawPoly(q)
 end
 
-local NUB_EDGE = Color(0, 0, 0, 150)
-
--- Each look's colours: the gate, its rim, the rim lit at the edge, the trail
--- and the nub.
-local LOOKS = {
-	skate3 = {
-		gate = Color(0, 0, 0, 120), rim = Color(243, 237, 210, 70), lit = Color(243, 237, 210, 220),
-		cross = Color(243, 237, 210, 28), trail = Color(145, 199, 219), nub = Color(255, 254, 236),
-	},
-	minimal = {
-		gate = Color(0, 0, 0, 150), rim = Color(255, 255, 255, 50), lit = Color(255, 255, 255, 230),
-		cross = Color(255, 255, 255, 22), trail = Color(255, 255, 255, 200), nub = Color(255, 255, 255),
-	},
-	hl2 = {
-		gate = Color(0, 0, 0, 76), rim = Color(255, 220, 0, 50), lit = Color(255, 220, 0, 230),
-		cross = Color(255, 220, 0, 22), trail = Color(255, 220, 0, 170), nub = Color(255, 220, 0, 230),
-	},
-}
-
--- Where the gate goes and how big, in screen pixels: its centre and radius.
-local function Place(style)
-	if style == "skate3" then
-		-- Skate 3's 1280x720 canvas pinned bottom right: the score disc's
-		-- height (its centre is at y 604) mirrored to the right edge.
-		local s = UI.BeginBottomRight()
-		local cx, cy = UI.P(1280 - 120, 610)
-		return cx, cy, 44 * s, s
-	elseif style == "hl2" then
-		-- On Half-Life 2's 480-line grid, in from the corner like its HUD rows.
-		local s = ScrH() / 480
-		local r = 22 * s
-		return ScrW() - 12 * s - r, ScrH() - 12 * s - r, r, s * 1.5
+-- The stick's line, around (cx, cy) on screen, reaching `reach` at the edge.
+local function Line(cx, cy, reach, w, color, a)
+	if #path < 2 then return end
+	draw.NoTexture()
+	surface.SetDrawColor(color.r, color.g, color.b, (color.a or 255) * a)
+	for i = 2, #path do
+		local p0, p1 = path[i - 1], path[i]
+		Segment(cx + p0[1] * reach, cy - p0[2] * reach, cx + p1[1] * reach, cy - p1[2] * reach, w)
 	end
-	local s = ScrH() / 1080
-	return ScrW() - 130 * s, ScrH() - 150 * s, 66 * s, s * 1.5
 end
 
-local function Shown(pose)
-	if not cv_on:GetBool() or not pose then return false end
-	if S3GM_Menu and S3GM_Menu.Visible() then return false end
-	local state = pose.state or ""
-	return not state:find("^Biped") and not state:find("^Wipeout") and state ~= "OffBoardPushing"
+local NUB_EDGE = Color(0, 0, 0, 150)
+
+local ORANGE = Color(235, 145, 50) -- the retail line's colour, off the capture
+
+-- How the arrow and the line show now: the arrow's size and opacity (nil
+-- while there's none) and the line's opacity as they clear.
+local function Arrow(now)
+	if not arrow then return nil, nil, 1 end
+	local out = 1
+	if now > arrow.clear then out = math.Clamp(1 - (now - arrow.clear) / CLEAR_OUT, 0, 1) end
+	local t = now - arrow.at
+	if t < POP_IN then
+		local k = math.Clamp(t / POP_IN, 0, 1)
+		return Lerp(k, POP_FROM, POP_TO), Lerp(k, 0.6, 1) * out, out
+	end
+	return POP_TO, out, out
 end
 
 ---------------------------------------------------------------------------
 -- Skate 3's own Trick Analyzer (the disc's art)
 ---------------------------------------------------------------------------
 
--- Where the analyzer sits on Skate 3's 1280x720 canvas: bottom right, level
--- with the score disc bottom left (the analyzer movie itself centres it at
--- 640, 571.5; its well is the gesture item at 0.95).
-local TA_X, TA_Y, TA_WELL = 1280 - 150, 598, 0.95
-local FRAME = 0.016
--- The analyzer's gestureOn clip (mGestureAnim, in frames of 16 ms): the arrow
--- comes in at 1.75 times the well's size and 60% opacity and settles to 1.5
--- over 6 frames, holds 20 frames, then fades out over 6. The well's own arrow
--- stays until the next trick.
-local POP_IN, POP_HOLD, POP_OUT = 6 * FRAME, 20 * FRAME, 6 * FRAME
-local POP_FROM, POP_TO = 1.75, 1.5
-local LABEL = "RS" -- ID_CAC_RIGHTANALOG_ABBREVIATION
+-- The analyzer movie's spot on Skate 3's 1280x720 canvas, and the radius
+-- the stick's line reaches (the well's fill, inside its ring).
+local TA_X, TA_Y, REACH, LINE_W = 640, 571.5, 45, 2.5
 local mirrored = {}
 
 -- One shape of the disc's art around (dx, dy) on the canvas, scaled by k and
@@ -340,36 +362,85 @@ end
 
 local function HasAnalyzer()
 	local art = UI.Art()
-	return art ~= nil and art.shapes ~= nil and art.shapes.ta_well ~= nil and art.shapes.g_ollie ~= nil
+	return art ~= nil and art.shapes ~= nil and art.shapes.ta_backer ~= nil and art.shapes.g_ollie ~= nil
 end
 
+local function Right() return cv_pos:GetString() == "right" end
+
 local function DrawAnalyzer(a, now)
-	UI.BeginBottomRight()
-	Art("ta_backer", TA_X, TA_Y, 1, a)
-	Art("ta_well", TA_X, TA_Y, TA_WELL, a)
-	local info = UI.Art().analyzer
-	if info then
-		local c = info.label_color or "#ff778594"
-		local col = Color(tonumber(c:sub(4, 5), 16) or 119, tonumber(c:sub(6, 7), 16) or 133, tonumber(c:sub(8, 9), 16) or 148)
-		UI.Futura(LABEL, TA_X + info.label_x * TA_WELL, TA_Y + info.label_y * TA_WELL, (info.label_h or 12) * TA_WELL,
-			col, a, TEXT_ALIGN_CENTER)
+	local x, y
+	if Right() then
+		UI.BeginBottomRight()
+		x, y = 1280 - 140, 590
+	else
+		-- The canvas centred along the bottom, as the game lays it out.
+		local s = math.min(ScrH() / 720, ScrW() / 1280)
+		UI.Begin((ScrW() - 1280 * s) / 2, ScrH() - 720 * s, s)
+		x, y = TA_X, TA_Y
 	end
-	if not shown.gesture then return end
-	local t = now - shown.at
-	-- The pop: the gesture item drawn bigger over the well, coming in and going.
-	local popA, popK
-	if t < POP_IN then
-		local k = t / POP_IN
-		popK, popA = Lerp(k, POP_FROM, POP_TO), Lerp(k, 0.6, 1)
-	elseif t < POP_IN + POP_HOLD then
-		popK, popA = POP_TO, 1
-	elseif t < POP_IN + POP_HOLD + POP_OUT then
-		popK, popA = POP_TO, 1 - (t - POP_IN - POP_HOLD) / POP_OUT
-	end
-	-- The well's arrow comes in as the pop goes.
-	local wellA = math.Clamp((t - POP_IN - POP_HOLD) / POP_OUT, 0, 1)
-	if wellA > 0 then Art(shown.gesture, TA_X, TA_Y, TA_WELL, a * wellA, shown.mirror) end
-	if popA then Art(shown.gesture, TA_X, TA_Y, TA_WELL * popK / POP_TO, a * popA, shown.mirror) end
+	Art("ta_backer", x, y, 1, a)
+	local size, arrowA, lineA = Arrow(now)
+	local cx, cy = UI.P(x, y)
+	local s = UI.Scale()
+	Line(cx, cy, REACH * s, math.max(1, LINE_W * s), ORANGE, a * lineA)
+	if size then Art(arrow.gesture, x, y, size, a * arrowA, arrow.mirror) end
+end
+
+---------------------------------------------------------------------------
+-- The drawn gate (no disc art, or the other looks)
+---------------------------------------------------------------------------
+
+local LOOKS = {
+	skate3 = {
+		gate = Color(0, 0, 0, 120), rim = Color(243, 237, 210, 70), lit = Color(243, 237, 210, 220),
+		cross = Color(243, 237, 210, 28), line = ORANGE, nub = Color(255, 254, 236),
+	},
+	minimal = {
+		gate = Color(0, 0, 0, 150), rim = Color(255, 255, 255, 50), lit = Color(255, 255, 255, 230),
+		cross = Color(255, 255, 255, 22), line = Color(255, 255, 255, 220), nub = Color(255, 255, 255),
+	},
+	hl2 = {
+		gate = Color(0, 0, 0, 76), rim = Color(255, 220, 0, 50), lit = Color(255, 220, 0, 230),
+		cross = Color(255, 220, 0, 22), line = Color(255, 220, 0, 200), nub = Color(255, 220, 0, 230),
+	},
+}
+
+-- Where the gate goes and how big, in screen pixels: its centre and radius.
+local function Place(style)
+	local s = ScrH() / 720
+	local r = 44 * s
+	if Right() then return ScrW() - 150 * s, ScrH() - 130 * s, r, s end
+	return ScrW() / 2, ScrH() - 148.5 * s, r, s
+end
+
+local function DrawGate(style, a, now)
+	local look = LOOKS[style] or LOOKS.minimal
+	local cx, cy, R, s = Place(style)
+	local nubR = R * 0.16
+	local reach = R - 3 * s
+	Disc(cx, cy, R, look.gate, a)
+	surface.SetDrawColor(look.cross.r, look.cross.g, look.cross.b, look.cross.a * a)
+	surface.DrawRect(cx - reach, cy - s * 0.5, reach * 2, math.max(1, s))
+	surface.DrawRect(cx - s * 0.5, cy - reach, math.max(1, s), reach * 2)
+	-- The rim lights up when the stick hits the edge, the flick's moment.
+	local push = math.sqrt(stick.x * stick.x + stick.y * stick.y)
+	local lit = math.Clamp((push - 0.85) / 0.15, 0, 1)
+	local rimW = 2 * s
+	Ring(cx, cy, R - rimW, R, look.rim, a * (1 - lit))
+	if lit > 0 then Ring(cx, cy, R - rimW * 1.5, R, look.lit, a * lit) end
+	local _, _, lineA = Arrow(now)
+	Line(cx, cy, reach, math.max(1, 3 * s), look.line, a * lineA)
+	local nx, ny = cx + stick.x * reach, cy - stick.y * reach
+	Disc(nx, ny, nubR + 1.5 * s, NUB_EDGE, a)
+	Disc(nx, ny, nubR, look.nub, a)
+end
+
+-- Shown whenever the skate mode is on (on foot as well, as in the game),
+-- but not in a bail or while the L1 menu is up.
+local function Shown(pose)
+	if not cv_on:GetBool() or not pose then return false end
+	if S3GM_Menu and S3GM_Menu.Visible() then return false end
+	return not (pose.state or ""):find("^Wipeout")
 end
 
 function FlickIt.Draw(pose)
@@ -380,64 +451,12 @@ function FlickIt.Draw(pose)
 	if alpha < target then alpha = math.min(target, alpha + dt / FADE)
 	elseif alpha > target then alpha = math.max(target, alpha - dt / FADE) end
 	if alpha <= 0 then
-		-- Off the board: the next ride starts with an empty well.
-		if target == 0 then shown = { gesture = nil, mirror = false, at = -math.huge, line = nil } end
+		if target == 0 then Clear() end
 		return
 	end
-
 	local style = UI.Style()
 	if style == "skate3" and HasAnalyzer() then return DrawAnalyzer(alpha, now) end
-	local look = LOOKS[style] or LOOKS.minimal
-	local cx, cy, R, s = Place(style)
-	local a = alpha
-	local nubR = R * 0.24
-	local reach = R - nubR - 2 * s -- how far the nub's centre travels
-
-	Disc(cx, cy, R, look.gate, a)
-	-- A faint cross marks the gate's middle.
-	surface.SetDrawColor(look.cross.r, look.cross.g, look.cross.b, look.cross.a * a)
-	surface.DrawRect(cx - reach, cy - s * 0.5, reach * 2, math.max(1, s))
-	surface.DrawRect(cx - s * 0.5, cy - reach, math.max(1, s), reach * 2)
-	-- The rim lights up when the stick hits the edge, the flick's moment.
-	local push = math.sqrt(stick.x * stick.x + stick.y * stick.y)
-	local lit = math.Clamp((push - 0.85) / 0.15, 0, 1)
-	local rimW = 2 * s
-	Ring(cx, cy, R - rimW, R, look.rim, a * (1 - lit))
-	if lit > 0 then Ring(cx, cy, R - rimW * 1.5, R, look.lit, a * lit) end
-
-	-- The trail: older points thinner and fainter.
-	local n = #trail
-	if n >= 2 then
-		draw.NoTexture()
-		local c = look.trail
-		for i = 2, n do
-			local p0, p1 = trail[i - 1], trail[i]
-			local age = math.Clamp((now - p1[1]) / TRAIL, 0, 1)
-			local k = 1 - age
-			surface.SetDrawColor(c.r, c.g, c.b, (c.a or 255) * a * k)
-			Segment(cx + p0[2] * reach, cy - p0[3] * reach, cx + p1[2] * reach, cy - p1[3] * reach,
-				math.max(1, nubR * 0.9 * (0.35 + 0.65 * k)))
-		end
-	end
-
-	-- The last trick's line, as the stick drew it, held until the next trick
-	-- (and fading when the stick is moving again, so the live trail reads).
-	local line = shown.line
-	if line and #trail < 2 then
-		draw.NoTexture()
-		local c = look.trail
-		local k = math.Clamp((now - shown.at) / 0.15, 0, 1)
-		surface.SetDrawColor(c.r, c.g, c.b, (c.a or 255) * a * k * 0.9)
-		for i = 2, #line do
-			Segment(cx + line[i - 1][1] * reach, cy - line[i - 1][2] * reach, cx + line[i][1] * reach, cy - line[i][2] * reach,
-				math.max(1, nubR * 0.6))
-		end
-	end
-
-	-- The nub, with a dark edge so it reads over any map.
-	local nx, ny = cx + stick.x * reach, cy - stick.y * reach
-	Disc(nx, ny, nubR + 1.5 * s, NUB_EDGE, a)
-	Disc(nx, ny, nubR, look.nub, a)
+	DrawGate(style, alpha, now)
 end
 
 S3GM_FlickIt = FlickIt

@@ -3,7 +3,7 @@
 local cvars = {}
 function CreateClientConVar(name, default)
 	cvars[name] = default
-	return { GetBool = function() return cvars[name] ~= "0" end }
+	return { GetBool = function() return cvars[name] ~= "0" end, GetString = function() return cvars[name] end }
 end
 function math.Clamp(v, lo, hi) return math.min(math.max(v, lo), hi) end
 function Color(r, g, b, a) return { r = r, g = g, b = b, a = a or 255 } end
@@ -44,7 +44,7 @@ local n = 0
 local function ok(cond, what) n = n + 1; if not cond then error(("case %d: %s"):format(n, what), 2) end end
 local function near(a, b) return math.abs(a - b) < 1e-3 end
 
--- At rest (inside the dead zone) the nub stays in the middle and leaves no trail.
+-- At rest (inside the dead zone) the stick stays in the middle and draws no line.
 FlickIt.Feed({ rx = 1500, ry = -1200 }, nil, 0)
 local x, y, points = FlickIt.State()
 ok(x == 0 and y == 0 and points == 0, "jitter at rest is ignored")
@@ -64,13 +64,24 @@ FlickIt.Feed(nil, { 0, 0, 0, -1, 0, 0 }, 0.03)
 x, y = FlickIt.State()
 ok(near(x, 0) and near(y, -1), "keyboard alone works")
 
--- The trail forgets points older than its length.
-FlickIt.Feed({ rx = 0, ry = 0 }, nil, 1)
+-- An ollie's pull back and flick up crosses the middle quickly: one line.
+FlickIt.Reset()
+FlickIt.Feed({ rx = 0, ry = -32767 }, nil, 1)
+FlickIt.Feed({ rx = 0, ry = 0 }, nil, 1.05)
+FlickIt.Feed({ rx = 0, ry = 32767 }, nil, 1.1)
 _, _, points = FlickIt.State()
-ok(points == 0, "old trail points drop")
+ok(points == 2, "a quick pass through the middle keeps the line")
+-- A rest, then a push: a new line.
+FlickIt.Feed({ rx = 0, ry = 0 }, nil, 1.2)
+FlickIt.Feed({ rx = 32767, ry = 0 }, nil, 1.6)
+_, _, points = FlickIt.State()
+ok(points == 1, "a push after a rest starts a new line")
+-- On foot the stick is the camera's.
+FlickIt.Feed({ rx = 0, ry = 32767 }, nil, 1.7, { state = "BipedWalk" })
+x, y, points = FlickIt.State()
+ok(x == 0 and y == 0 and points == 1, "on foot draws nothing")
 
--- Drawing: every look, fading in on the board, out on foot, with a flick's
--- half circle in the trail.
+-- Drawing: every look, fading in, with a flick's half circle, and out in a bail.
 for _, look in ipairs({ "skate3", "minimal", "hl2" }) do
 	style = look
 	FlickIt.Reset()
@@ -82,15 +93,15 @@ for _, look in ipairs({ "skate3", "minimal", "hl2" }) do
 		FlickIt.Draw({ state = "Skating" })
 	end
 	local _, _, pts, a = FlickIt.State()
-	ok(a == 1 and pts > 10 and polys > 20, look .. ": draws the gate, trail and nub")
+	ok(a == 1 and pts > 10 and polys > 20, look .. ": draws the gate, the line and the nub")
 	for i = 31, 60 do
 		clock = i / 60
-		FlickIt.Draw({ state = "BipedWalk" })
+		FlickIt.Draw({ state = "WipeoutFall" })
 	end
 	_, _, _, a = FlickIt.State()
-	ok(a == 0, look .. ": fades out on foot")
+	ok(a == 0, look .. ": fades out in a bail")
 	polys = 0
-	FlickIt.Draw({ state = "BipedWalk" })
+	FlickIt.Draw({ state = "WipeoutFall" })
 	ok(polys == 0, look .. ": draws nothing once faded")
 end
 
@@ -133,24 +144,38 @@ for _, c in ipairs(cases) do
 	ok(g == c[2] and (c[2] == nil or m == c[3]), ("%s -> %s (got %s %s)"):format(c[1], tostring(c[2]), tostring(g), tostring(m)))
 end
 
--- A new trick from the engine takes the arrow and keeps the stick's line;
--- goofy or switch mirrors it; a manual keeps the last flip's arrow.
+-- A new trick from the engine brings its arrow; the line stays with it;
+-- goofy or switch mirrors it; landing clears both.
 FlickIt.Reset()
 for i = 0, 10 do
 	clock = 3 + i / 60
 	FlickIt.Feed({ rx = 0, ry = (i < 5 and -1 or 1) * 32767 }, nil, clock, { score = { trick = "", tricks = 0 } })
 end
-FlickIt.Feed({ rx = 0, ry = 32767 }, nil, clock, { score = { trick = "ID_TRICK_FLIP_KICKFLIP", tricks = 1 } })
+FlickIt.Feed({ rx = 0, ry = 32767 }, nil, clock, { score = { trick = "ID_TRICK_FLIP_KICKFLIP", tricks = 1, air = true } })
 local g, m, line = FlickIt.Shown()
-ok(g == "g_ollie_kickflip" and m == false and line > 5, "a trick takes its arrow and the stick's line")
-FlickIt.Feed(nil, nil, clock, { score = { trick = "ID_TRICK_GROUND_TRICK_MANUAL", tricks = 2 } })
+ok(g == "g_ollie_kickflip" and m == false and line >= 2, "a trick brings its arrow, the line stays")
+FlickIt.Feed({ rx = 32767, ry = 0 }, nil, clock + 0.1, { score = { trick = "ID_TRICK_FLIP_KICKFLIP", tricks = 1, air = true } })
+_, _, line = FlickIt.Shown()
+local before = line
+FlickIt.Feed(nil, nil, clock + 0.2, { score = { trick = "ID_TRICK_GROUND_TRICK_MANUAL", tricks = 2, air = true } })
 g = FlickIt.Shown()
 ok(g == "g_ollie_kickflip", "a manual keeps the flip's arrow")
+FlickIt.Feed(nil, nil, clock + 0.5, { score = { trick = "ID_TRICK_GROUND_TRICK_MANUAL", tricks = 2, air = false } })
+g = FlickIt.Shown()
+ok(g == "g_ollie_kickflip", "the arrow stays a moment after landing")
+FlickIt.Feed(nil, nil, clock + 1.2, { score = { trick = "ID_TRICK_GROUND_TRICK_MANUAL", tricks = 2, air = false } })
+g, _, line = FlickIt.Shown()
+ok(g == nil and line == 0, "landing clears the arrow and the line")
+-- A trick that never leaves the ground still clears.
+FlickIt.Feed(nil, nil, 10, { score = { trick = "ID_TRICK_GROUND_TRICK_FS_REVERT", tricks = 3 } })
+ok(FlickIt.Shown() == "g_revert", "a revert shows its arrow")
+FlickIt.Feed(nil, nil, 13, { score = { trick = "ID_TRICK_GROUND_TRICK_FS_REVERT", tricks = 3 } })
+ok(FlickIt.Shown() == nil, "and it clears in time")
 stance = "goofy"
-FlickIt.Feed(nil, nil, clock, { score = { trick = "ID_TRICK_FLIP_KICKFLIP", tricks = 3 } })
+FlickIt.Feed(nil, nil, 20, { score = { trick = "ID_TRICK_FLIP_KICKFLIP", tricks = 4 } })
 g, m = FlickIt.Shown()
 ok(g == "g_ollie_kickflip" and m == true, "goofy mirrors")
-FlickIt.Feed(nil, nil, clock, { score = { trick = "ID_TRICK_FLIP_KICKFLIP", tricks = 4, switch = true } })
+FlickIt.Feed(nil, nil, 20, { score = { trick = "ID_TRICK_FLIP_KICKFLIP", tricks = 5, switch = true } })
 g, m = FlickIt.Shown()
 ok(m == false, "goofy riding switch is the regular arrow")
 stance = "regular"
@@ -161,7 +186,6 @@ local function piece(tex) return { tex = tex, quad = { { -10, -10, 0, 0 }, { 10,
 local art = { shapes = { ta_backer = { piece("ta1"), piece("ta1") }, ta_well = { piece("gi129") },
 	g_ollie = { piece("gi1") }, g_ollie_kickflip = { piece("gi6") } },
 	analyzer = { label = "ID_CAC_RIGHTANALOG_ABBREVIATION", label_x = 28, label_y = 22.8, label_h = 12, label_color = "#ff778594" } }
-local labels = 0
 S3GM_UI.Art = function() return art end
 S3GM_UI.Quad = function(tex, q, dx, dy, k, r, g_, b, a)
 	for i = 1, 4 do assert(q[i][1] == q[i][1], "NaN") end
@@ -174,18 +198,18 @@ S3GM_UI.Quad = function(tex, q, dx, dy, k, r, g_, b, a)
 	assert(area > 0, "a quad turned inside out")
 	quads = quads + 1
 end
-S3GM_UI.Futura = function(text) if text == "RS" then labels = labels + 1 end end
+S3GM_UI.Begin = function(ox, oy, s_) T.ox, T.oy, T.s = ox, oy, s_ end
+S3GM_UI.Scale = function() return T.s end
 style = "skate3"
 FlickIt.Reset()
 for i = 0, 40 do
 	clock = 5 + i / 60
-	local sc = { trick = i >= 20 and "ID_TRICK_FLIP_KICKFLIP" or "", tricks = i >= 20 and 1 or 0 }
-	if i == 30 then stance = "goofy" end
-	FlickIt.Feed(nil, nil, clock, { state = "Skating", score = sc })
-	quads, labels = 0, 0
+	local sc = { trick = i >= 20 and "ID_TRICK_FLIP_KICKFLIP" or "", tricks = i >= 20 and 1 or 0, air = true }
+	FlickIt.Feed({ rx = 0, ry = (i < 10 and -1 or 1) * 32767 }, nil, clock, { state = "Skating", score = sc })
+	quads, polys = 0, 0
 	FlickIt.Draw({ state = "Skating" })
 end
-ok(quads >= 4 and labels == 1, "the analyzer draws the backer, the well, the label and the arrow")
+ok(quads == 3 and polys >= 1, "the analyzer draws the backer, the line and the arrow")
 stance = "regular"
 FlickIt.Reset()
 FlickIt.Feed(nil, nil, clock, { state = "Skating", score = { trick = "ID_TRICK_FLIP_KICKFLIP", tricks = 1 } })
@@ -194,7 +218,7 @@ FlickIt.Feed(nil, nil, clock, { state = "Skating", score = { trick = "ID_TRICK_F
 for i = 1, 40 do clock = clock + 1 / 60; FlickIt.Draw({ state = "Skating" }) end
 ok(quads > 0, "a mirrored arrow still draws")
 stance = "regular"
-for i = 1, 40 do clock = clock + 1 / 60; FlickIt.Draw({ state = "OffBoardPushing" }) end
-ok(FlickIt.Shown() == nil, "pushing on foot hides it and empties the well")
+for i = 1, 40 do clock = clock + 1 / 60; FlickIt.Draw({ state = "WipeoutFall" }) end
+ok(FlickIt.Shown() == nil, "a bail hides it and empties the well")
 
 print(n .. " flick-it cases pass")
