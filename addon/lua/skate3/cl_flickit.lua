@@ -13,8 +13,8 @@
 -- Without the disc's art, or in the minimal and Half-Life 2 looks, a drawn
 -- gate shows the same line.
 --
--- skate3_ui_flickit 0 turns it off; skate3_ui_flickit_pos right moves it to
--- the bottom right corner.
+-- skate3_ui_flickit 0 turns it off. It sits bottom right by default;
+-- skate3_ui_flickit_pos center puts it bottom middle, where Skate 3 has it.
 
 local UI = S3GM_UI
 
@@ -22,8 +22,8 @@ local FlickIt = {}
 
 local cv_on = CreateClientConVar("skate3_ui_flickit", "1", true, false,
 	"Show the flick-it Trick Analyzer while skating (1 on, 0 off)")
-local cv_pos = CreateClientConVar("skate3_ui_flickit_pos", "center", true, false,
-	"Where the Trick Analyzer sits: center (bottom middle, where Skate 3 has it) or right (bottom right)")
+local cv_pos = CreateClientConVar("skate3_ui_flickit_pos", "right", true, false,
+	"Where the Trick Analyzer sits: right (bottom right) or center (bottom middle, where Skate 3 has it)")
 
 -- Below this the stick counts as resting.
 local DEADZONE = 0.08

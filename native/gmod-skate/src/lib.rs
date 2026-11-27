@@ -595,6 +595,10 @@ lua_fn!(get_pose, |lua| {
         (c"spin", f64::from(score.spin)),
         (c"jump", f64::from(score.jump)),
         (c"tricks", f64::from(score.tricks)),
+        // How the latest landing went (1 clean, 2 sketchy, 0 neither) and a
+        // counter of landings, for the CLEAN / SKETCHY tags.
+        (c"landing", f64::from(score.landing)),
+        (c"landings", f64::from(score.landings)),
     ] {
         lua.push_number(value);
         lua.set_field(-2, name);

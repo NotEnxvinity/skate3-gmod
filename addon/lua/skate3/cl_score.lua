@@ -240,6 +240,9 @@ local lastCount -- the engine's trick counter when the stack last grew
 local groundTrick -- { jump, at }: the last trick, done before leaving the ground
 local scoreAt, multAt, lastMult = -math.huge, -math.huge, 1 -- when the big number last changed, when the multiplier last went up
 local tierAt = -math.huge -- when the multiplier last reached x2 or x3
+-- The latest landing that paid a sequence out: 1 clean, 2 sketchy, 0 neither
+-- (from the engine's own score), when it happened and the landings counter.
+local landing, landAt, landings = 0, -math.huge, nil
 local lastLabel = ""
 local lastName -- the latest row's name, spin and all
 local lastSeq = 0 -- the last trick sequence's score, the big number in Skate 3's look
@@ -447,6 +450,13 @@ local function Update(pose)
 	end
 	last = { banked = sc.banked, active = sc.active, sequence = sc.sequence, line = sc.line }
 
+	-- A new landing: CLEAN or SKETCHY flashes by the score (older modules
+	-- without the counter just never show either).
+	if sc.landings and sc.landings ~= landings then
+		if landings then landing, landAt = sc.landing or 0, now end
+		landings = sc.landings
+	end
+
 	local live = sc.active or sc.timer > 0
 	Distances(pose, sc, bailing, now)
 	if live then
@@ -495,6 +505,8 @@ local function Update(pose)
 		scoreAt = scoreAt,
 		multAt = multAt,
 		tierAt = tierAt,
+		landing = landing,
+		landAt = landAt,
 		sequence = Points(lastSeq > 0 and lastSeq or shown),
 		line = Points(shown),
 		stance = Stance(pose, sc),
@@ -665,6 +677,7 @@ function Score.Reset()
 	tricks, trickAt, trickInfo, lastLabel, lastSeq, wasLive = {}, {}, {}, "", 0, false
 	lastName, lastCount, groundTrick = nil, nil, nil
 	scoreAt, multAt, lastMult, tierAt = -math.huge, -math.huge, 1, -math.huge
+	landing, landAt, landings = 0, -math.huge, nil
 	readouts, airFrom, manualLast = {}, nil, nil
 	thumpAt, thumpSize, thumpTop, thumpLast = -math.huge, 1, nil, nil
 end
