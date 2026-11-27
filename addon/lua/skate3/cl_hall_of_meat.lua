@@ -3,8 +3,8 @@
 -- them fracture or break it. That always runs: the server's bail damage
 -- (skate3_bail_damage) charges for injuries and its blood (skate3_blood)
 -- splats where the hard hits land. With Hall of Meat on, bails also score,
--- in red, and the skeleton shows through the skater: fractures yellow and
--- breaks red. The skeleton is Skate 3's own (the disc's dem_bones_hom model,
+-- in red, and the hurt bones show through the skater: fractures white and
+-- breaks light red, as retail. The skeleton is Skate 3's own (the disc's dem_bones_hom model,
 -- read by setup into data/skate3/assets/skeleton; skate3_hom_look picks it
 -- or the plain X-ray lines). The engine has no injuries of its own, so the
 -- hits are read off the bail's bones here; the numbers are our tuning.
@@ -273,12 +273,13 @@ function Meat.Quiet(seconds)
 end
 
 -- Skate 3's X-ray: the skeleton drawn through the skater's body, while the
--- bail goes on and while its score shows after. Each bone looks like Gmod's
--- Edit Bones view, tinted white, yellow when fractured and red when broken.
+-- bail goes on and while its score shows after. Like retail (Enx's Hall of
+-- Meat clip), a bone only shows once it's hurt: white when fractured, light
+-- red when broken; the rest of the skeleton stays hidden. Each line looks like
+-- Gmod's Edit Bones view.
 local WHITE = Color(235, 235, 235)
-local YELLOW = Color(255, 210, 40)
-local RED = Color(255, 50, 40)
-local LEVEL_COLORS = { [0] = WHITE, YELLOW, RED }
+local LIGHT_RED = Color(255, 140, 120)
+local LEVEL_COLORS = { WHITE, LIGHT_RED }
 -- How long the skeleton and the panel stay once the bail is over. The bail ends
 -- when the skater is back on their feet (the engine's respawn, or a marker), so
 -- they go with it at once, in a short fade, rather than lingering over the
@@ -290,8 +291,8 @@ local BONE = Material("widgets/bone.png", "unlitsmooth")
 local BONE_SMALL = Material("widgets/bone_small.png", "unlitsmooth")
 
 local function LevelColor(level, alpha)
-	local c = LEVEL_COLORS[level] or WHITE
-	return ColorAlpha(c, 255 * alpha)
+	local c = LEVEL_COLORS[level]
+	return c and ColorAlpha(c, 255 * alpha) or nil
 end
 
 local function Bone(a, b, color)
@@ -342,7 +343,8 @@ local function DrawBodyBones(body, parts, alpha)
 	for i, b in pairs(SkeletonOf(body)) do
 		local m, pm = body:GetBoneMatrix(i), body:GetBoneMatrix(b.parent)
 		if m and pm then
-			Bone(pm:GetTranslation(), m:GetTranslation(), LevelColor(parts[b.part].level, alpha))
+			local color = LevelColor(parts[b.part].level, alpha)
+			if color then Bone(pm:GetTranslation(), m:GetTranslation(), color) end
 			any = true
 		end
 	end
@@ -366,7 +368,8 @@ local ENGINE_BONES = {
 local function DrawEngineBones(bones, parts, alpha)
 	for _, b in ipairs(ENGINE_BONES) do
 		local m, n = bones[b[1]], bones[b[2]]
-		if m and n then Bone(Pos(m), Pos(n), LevelColor(parts[b[3]].level, alpha)) end
+		local color = m and n and LevelColor(parts[b[3]].level, alpha)
+		if color then Bone(Pos(m), Pos(n), color) end
 	end
 end
 
@@ -374,7 +377,8 @@ end
 -- Skate 3's own skeleton: the disc's Hall of Meat model, in rigid chunks
 -- (setup/skeleton.py). Each chunk is built once as a mesh relative to the
 -- skater's bone that carries it and drawn under that bone every frame, the
--- way the board is. Colours follow the injuries: white, yellow, red.
+-- way the board is. Only hurt bones show, as retail: fractured white, broken
+-- light red.
 local SKELETON = "skate3/assets/skeleton/"
 local skeleton -- nil: not tried yet; false: not there; else { groups, textured }
 local skeletonNote -- why it isn't there, printed once
@@ -424,8 +428,9 @@ local function BuildGroup(g)
 	g.mesh, g.verts, g.tris = m, nil, nil
 end
 
--- A tint per injury level; the texture is mid grey, so the lighting runs bright.
-local TINTS = { [0] = Vector(1, 1, 1), Vector(1, 0.8, 0.12), Vector(1, 0.16, 0.12) }
+-- A tint per injury level (none for unhurt: those bones don't show); the
+-- texture is mid grey, so the lighting runs bright.
+local TINTS = { Vector(1, 1, 1), Vector(1, 0.55, 0.45) }
 local builds = 0
 
 local function Materials()
@@ -437,7 +442,7 @@ local function Materials()
 	local out = {}
 	for _, translucent in ipairs({ false, true }) do
 		local set = {}
-		for level = 0, 2 do
+		for level = 1, 2 do
 			local mat = CreateMaterial(("skate3_hom_%d_%d_%s"):format(builds, level, translucent and "t" or "o"),
 				"VertexLitGeneric", {
 					["$basetexture"] = "color/white", ["$model"] = 1, ["$nocull"] = 1,
@@ -510,11 +515,14 @@ local function DrawSkeleton(parts, alpha)
 	render.SetModelLighting(BOX_FRONT, 1.4, 1.4, 1.4)
 	render.SetModelLighting(BOX_RIGHT, 1.2, 1.2, 1.2)
 	if alpha < 1 then render.SetBlend(alpha) end
-	local drawn = 0
+	-- Found: chunks whose bone the pose has, hurt or not. None found means the
+	-- bones don't fit this skeleton, and the X-ray lines stand in.
+	local found = 0
 	for _, g in ipairs(s.groups) do
 		local m = bones[g.bone]
 		local state = parts[g.part]
-		if m and state and (skull or g.part ~= "skull") then
+		if m and state then found = found + 1 end
+		if m and state and state.level > 0 and (skull or g.part ~= "skull") then
 			local mm = Mat(m)
 			if origin and scale ~= 1 then
 				-- Bones that aren't scaled yet: about the skater, as the body's are.
@@ -524,16 +532,15 @@ local function DrawSkeleton(parts, alpha)
 					origin[3] + (m[12] - origin[3]) * scale))
 			end
 			if scale ~= 1 then mm:Scale(Vector(scale, scale, scale)) end
-			render.SetMaterial(set[state.level] or set[0])
+			render.SetMaterial(set[state.level] or set[1])
 			cam.PushModelMatrix(mm)
 			g.mesh:Draw()
 			cam.PopModelMatrix()
-			drawn = drawn + 1
 		end
 	end
 	if alpha < 1 then render.SetBlend(1) end
 	render.SuppressEngineLighting(false)
-	return drawn > 0
+	return found > 0
 end
 
 hook.Add("PostDrawTranslucentRenderables", "skate3_meat_xray", function(depth, skybox)
