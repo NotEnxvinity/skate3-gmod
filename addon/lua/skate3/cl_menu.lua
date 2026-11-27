@@ -163,7 +163,7 @@ hook.Add("PopulateToolMenu", "skate3_menu", function()
 
 		panel:CheckBox("Show the trick score", "skate3_score_hud")
 		panel:CheckBox("Show the flick-it Trick Analyzer", "skate3_ui_flickit")
-		panel:ControlHelp("Skate 3's Trick Analyzer, bottom middle like the game: an orange line draws your trick stick's path, and the arrow of the trick you did pops in over it (the game's own art, from your disc). skate3_ui_flickit_pos right moves it to the bottom right.")
+		panel:ControlHelp("Skate 3's Trick Analyzer: an orange line draws your trick stick's path, and the arrow of the trick you did pops in over it (the game's own art, from your disc). Bottom right by default; pick Flick-it spot in the L1 settings (or skate3_ui_flickit_pos center) for the bottom middle, where Skate 3 has it.")
 		Choices(panel, "Interface look", "skate3_ui_style", {
 			{ "Skate 3 (from your disc)", "skate3" },
 			{ "Minimal", "minimal" },
