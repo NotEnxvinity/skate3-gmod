@@ -207,11 +207,11 @@ hook.Add("PopulateToolMenu", "skate3_menu", function()
 		panel:ControlHelp("The skeleton is Skate 3's own Hall of Meat model, made from your disc by the setup: run the S3GM setup again after updating if it isn't there yet (until then you get the X-ray lines).")
 
 		Choices(panel, "Bail target", "skate3_bail_target", {
+			{ "Only in Hall of Meat (Skate 3)", "2" },
 			{ "Every bail", "1" },
-			{ "Only in Hall of Meat", "2" },
 			{ "Off", "0" },
 		})
-		panel:ControlHelp("A red and white bullseye on the ground where a bail through the air is going to land, like Skate 3.")
+		panel:ControlHelp("A red and white bullseye on the ground where a bail through the air is going to land. Skate 3 shows it only in Hall of Meat.")
 
 		panel:CheckBox("Punch and smack other players", "skate3_melee")
 		panel:ControlHelp("On foot, B or R1 (F or Ctrl): punches, or a smack with the board when you hold it. Skaters who run into each other bail.")

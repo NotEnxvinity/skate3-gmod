@@ -48,6 +48,8 @@ mesh = { Begin = function() drawn = drawn + 1 end, End = function() end, Positio
 	assert(p.x == p.x and p.z == p.z, "NaN vertex") end, Color = function() end, AdvanceVertex = function() end }
 
 local Target = dofile(arg[1])
+assert(cvars.skate3_bail_target == "2", "default should be Hall of Meat only")
+cvars.skate3_bail_target = "1"
 
 -- The body's middle starts 4 m up, moving 5 m/s forward, falling freely.
 local UNITS, G = 39.37, 9.8 * 39.37
