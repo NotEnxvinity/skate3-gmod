@@ -353,13 +353,18 @@ net.Receive("skate3_hit", function(_, attacker)
 	if kind == 2 and victim.Skate3 then return end
 	local now = CurTime()
 	attacker.skate3HitAt = attacker.skate3HitAt or {}
-	-- One board smack can reach up to three, all arriving together.
+	-- Only a board smack (kind 1) reaches more than one: up to three, all
+	-- arriving together, and never the same one twice. A punch or a crash is
+	-- one hit per cooldown, so a client sending extras gets nothing for them.
+	attacker.skate3HitBurst = attacker.skate3HitBurst or {}
 	local last = attacker.skate3HitAt[kind] or -10
+	local burst = attacker.skate3HitBurst[kind]
 	if now - last < def.gap then
-		if now - last > 0.05 or (attacker.skate3HitCount or 0) >= 3 then return end
-		attacker.skate3HitCount = (attacker.skate3HitCount or 0) + 1
+		if kind ~= 1 or now - last > 0.05 or not burst or burst.count >= 3 or burst.victims[victim] then return end
+		burst.count = burst.count + 1
 	else
-		attacker.skate3HitCount = 1
+		burst = { count = 1, victims = {} }
+		attacker.skate3HitBurst[kind] = burst
 	end
 	local extra = 0
 	if npc then
@@ -367,7 +372,8 @@ net.Receive("skate3_hit", function(_, attacker)
 		extra = math.max(math.max(maxs.x - mins.x, maxs.y - mins.y) * 0.5 - 16, 0)
 	end
 	if attacker:GetPos():Distance(victim:GetPos()) > def.reach + HIT_SLACK + extra then return end
-	if attacker.skate3HitCount == 1 then attacker.skate3HitAt[kind] = now end
+	if burst.count == 1 then attacker.skate3HitAt[kind] = now end
+	burst.victims[victim] = true
 	-- Servers that keep players from hurting each other (Sandbox's
 	-- sbox_playershurtplayers 0) keep punches, swings and shoves off them too.
 	if not npc and (victim:HasGodMode() or hook.Run("PlayerShouldTakeDamage", victim, attacker) == false) then return end
