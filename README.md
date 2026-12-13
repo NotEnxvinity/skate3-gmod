@@ -24,9 +24,7 @@ The Skate 3 host is a git dependency on
 [chasmlol/2010-rust-rewrite-mashup](https://github.com/chasmlol/2010-rust-rewrite-mashup)'s
 `skate-host` (built from the engine at `cb79689`); none of its code is copied in.
 
-## Install (Windows, Linux or SteamOS)
-
-Prefer to watch it? There's a video walkthrough of the install: https://youtu.be/oGdIwMNwp14
+## Install (Windows or Linux)
 
 1. Subscribe to [**Skate 3 in Gmod**](https://steamcommunity.com/sharedfiles/filedetails/?id=3814357793)
    on the Steam Workshop. That's the Lua
