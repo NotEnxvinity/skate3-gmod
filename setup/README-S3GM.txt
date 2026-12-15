@@ -118,6 +118,18 @@ skate3_blood 0 turns off blood splats, skate3_spawned_props 0 makes spawned
 props passable to the board again, skate3_enabled 0 turns the mode off.
 
 
+Uninstall
+---------
+Run setup again and press Uninstall... (bottom left on Windows, right of
+Install on Linux and Mac). It lists exactly what it will delete from your
+garrysmod folder and asks first: only S3GM's own files (the addon, the skate
+module, what setup converted from your disc, your S3GM settings and Surface
+tool flags), never your other addons. Tick the box to also delete setup's own
+downloads (Python, the converters, vgmstream). Close Garry's Mod first. Then
+unsubscribe from S3GM on the Steam Workshop, if you subscribed:
+https://steamcommunity.com/sharedfiles/filedetails/?id=3814357793
+
+
 Credits
 -------
 - Skate 3 engine and converters: SK8-ENGINE/skate-3-rust-engine (dumbad,
