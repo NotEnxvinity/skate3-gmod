@@ -78,5 +78,52 @@ class WebSetupTest(unittest.TestCase):
         self.assertIn('v9', status['message'])
 
 
+class WebUninstallTest(unittest.TestCase):
+    """Uninstall from the browser window: it lists what goes, then removes it
+    through skate3_setup's own uninstall."""
+
+    def setUp(self):
+        import skate3_setup
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.gm = Path(self.tmp.name) / 'GarrysMod/garrysmod'
+        (self.gm / 'addons/skate3/lua').mkdir(parents=True)
+        (self.gm / 'gameinfo.txt').write_text('x')
+        (self.gm / 'addons/other').mkdir()
+        self.later = []
+        (Path(self.tmp.name) / 'skate3-gmod').mkdir()
+        hooks = {'version': lambda: 'v9', 'garrysmod_in': skate3_setup.garrysmod_in, 'install': None,
+                 'workshop_copy': lambda g: False, 'workshop_note': 'note',
+                 'installed_files': skate3_setup.installed_files, 'helper_cache': lambda: Path(self.tmp.name) / 'skate3-gmod',
+                 'uninstall': skate3_setup.uninstall, 'uninstall_note': skate3_setup.uninstall_note,
+                 'remove_cache_later': lambda: self.later.append(1)}
+        self.state = setup_web.serve(self.gm, None, hooks, show=False)
+        self.addCleanup(self.state.server.shutdown)
+        self.port = self.state.server.server_address[1]
+        self.base = self.state.url.split(str(self.port), 1)[1]
+
+    api = WebSetupTest.api
+    request = WebSetupTest.request
+
+    def test_lists_then_removes(self):
+        import urllib.parse
+        empty = Path(self.tmp.name) / 'empty'
+        empty.mkdir()
+        self.assertIn('error', self.api('uninstall-list?gmod=' + urllib.parse.quote(str(empty))))
+        listed = self.api('uninstall-list?gmod=' + urllib.parse.quote(str(self.gm.parent)))
+        self.assertEqual((listed['gmod'], listed['items']), (str(self.gm), ['addons/skate3']))
+        self.assertTrue(self.api('uninstall', {'gmod': str(self.gm), 'cache': True})['ok'])
+        for _ in range(50):
+            status = self.api('status?since=0')
+            if status['state'] != 'running':
+                break
+            time.sleep(0.1)
+        self.assertEqual((status['state'], status['kind']), ('done', 'uninstall'))
+        self.assertIn('S3GM is uninstalled', status['message'])
+        self.assertFalse((self.gm / 'addons/skate3').exists())
+        self.assertTrue((self.gm / 'addons/other').is_dir())
+        self.assertEqual(self.later, [1])
+
+
 if __name__ == '__main__':
     unittest.main()

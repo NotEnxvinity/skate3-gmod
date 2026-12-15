@@ -60,9 +60,10 @@ Skate 3's own: [b]A[/b] pushes, [b]Y[/b] gets on and off the board, the right st
 Spawn menu > Utilities > Skate 3: stance (regular or goofy), camera height, the sound engine switch with its status, Hall of Meat, volume, and the trick score's look. Server: [b]skate3_bail_damage[/b] turns bail damage on or off.
 
 [h2]Uninstall[/h2]
-Close Garry's Mod first. [b]Never delete the whole garrysmod folder[/b], other addons live in it. Delete only these S3GM folders and files inside your garrysmod folder: addons/skate3, data/skate3 (the big one), sound/skate3, materials/skate3, resource/fonts/s3gm_futura.ttf, and gmcl_skate3_*.dll in lua/bin. On Windows also delete %LOCALAPPDATA%\skate3-gmod. Then unsubscribe here.
+Easiest: run setup again and press [b]Uninstall...[/b]. It lists exactly what it deletes and asks first, and never touches your other addons. Then unsubscribe here.
+By hand: close Garry's Mod first. [b]Never delete the whole garrysmod folder[/b], other addons live in it. Delete only these S3GM folders and files inside your garrysmod folder: addons/skate3, data/skate3 (the big one), sound/skate3, materials/skate3, resource/fonts/s3gm_futura_b.ttf (and s3gm_futura.ttf from older versions), and gmcl_skate3_*.dll in lua/bin. On Windows also delete %LOCALAPPDATA%\skate3-gmod. Then unsubscribe here.
 Linux / SteamOS / Mac: set G to your garrysmod folder, then run:
-[code]rm -rf ~/.cache/skate3-gmod "$G/addons/skate3" "$G/data/skate3" "$G/sound/skate3" "$G/materials/skate3" "$G/resource/fonts/s3gm_futura.ttf" "$G"/lua/bin/gmcl_skate3_*.dll[/code]
+[code]rm -rf ~/.cache/skate3-gmod "$G/addons/skate3" "$G/data/skate3" "$G/sound/skate3" "$G/materials/skate3" "$G"/resource/fonts/s3gm_futura*.ttf "$G"/lua/bin/gmcl_skate3_*.dll[/code]
 
 [h2]Known conflicts[/h2]
 These addons together leaked memory until the game crashed during testing. If you see "CUtlRBTree overflow", try disabling them:

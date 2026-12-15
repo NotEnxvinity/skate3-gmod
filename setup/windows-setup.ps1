@@ -380,7 +380,116 @@ $form.Controls.Add($engineBox)
 $ok = New-Object System.Windows.Forms.Button -Property @{ Text = 'Install'; Left = 420; Top = 200; Width = 90; Height = 30 }
 $cancel = New-Object System.Windows.Forms.Button -Property @{ Text = 'Cancel'; Left = 516; Top = 200; Width = 90; Height = 30; DialogResult = 'Cancel' }
 $form.Controls.Add((New-Object System.Windows.Forms.Label -Property @{
-    Text = 'Check both, then press Install. This window shows the progress.'; Left = 16; Top = 200; Width = 390; Height = 34 }))
+    Text = 'Check both, then press Install. This window shows the progress.'; Left = 118; Top = 200; Width = 292; Height = 34 }))
+
+# Uninstall: everything setup puts inside the garrysmod folder, the same list
+# as INSTALLED in skate3_setup.py (a test checks the two match), and nothing else.
+$Installed = @('addons\skate3', 'data\skate3', 'sound\skate3', 'materials\skate3\park',
+    'resource\fonts\s3gm_futura_b.ttf', 'resource\fonts\s3gm_futura.ttf',
+    'lua\bin\gmcl_skate3_win64.dll', 'lua\bin\gmcl_skate3_linux64.dll', 'lua\bin\gmcl_skate3_osx64.dll')
+$WorkshopUrl = 'steamcommunity.com/sharedfiles/filedetails/?id=3814357793'
+$uninstalled = $false
+$unButton = New-Object System.Windows.Forms.Button -Property @{ Text = 'Uninstall...'; Left = 16; Top = 200; Width = 92; Height = 30 }
+$unButton.Add_Click({
+    $picked = GarrysmodIn $gmodBox.Text.Trim().Trim('"')
+    if (-not $picked) {
+        [void][System.Windows.Forms.MessageBox]::Show($form, "There's no Garry's Mod in that folder. Press Browse and pick the garrysmod folder S3GM is installed in.", 'S3GM setup', 'OK', 'Warning')
+        return
+    }
+    $gmodBox.Text = $picked
+    $items = @($Installed | Where-Object { Test-Path -LiteralPath (Join-Path $picked $_) })
+    $hasCache = Test-Path -LiteralPath $cache -PathType Container
+    if (-not $items -and -not $hasCache) {
+        [void][System.Windows.Forms.MessageBox]::Show($form, "S3GM isn't installed in $picked, so there's nothing to remove.", 'S3GM setup', 'OK', 'Information')
+        return
+    }
+    # Asks first, listing exactly what goes. Cancel is the default.
+    $ask = New-Object System.Windows.Forms.Form -Property @{
+        Text = 'Uninstall S3GM'; FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; MinimizeBox = $false
+        StartPosition = 'CenterParent'; AutoSize = $true; AutoSizeMode = 'GrowAndShrink'; ShowInTaskbar = $false
+        Padding = New-Object System.Windows.Forms.Padding(8) }
+    $flow = New-Object System.Windows.Forms.FlowLayoutPanel -Property @{
+        FlowDirection = 'TopDown'; WrapContents = $false; AutoSize = $true; AutoSizeMode = 'GrowAndShrink'; Left = 8; Top = 8 }
+    if ($items) {
+        $listed = ($items | ForEach-Object { '    ' + $_ }) -join "`r`n"
+        $text = "This deletes S3GM from ${picked}:`r`n`r`n$listed`r`n`r`nThat's the addon, the skate module, what setup converted from your disc, and your S3GM settings and Surface tool map flags. Nothing else in Garry's Mod is touched. Close Garry's Mod first."
+    } else {
+        $text = "Nothing of S3GM's is left in $picked."
+    }
+    $flow.Controls.Add((New-Object System.Windows.Forms.Label -Property @{
+        Text = $text; AutoSize = $true; MaximumSize = New-Object System.Drawing.Size(520, 0) }))
+    $cacheBox = New-Object System.Windows.Forms.CheckBox -Property @{
+        Text = "Also delete setup's own downloads (Python, the engine's converters, vgmstream) in $cache. Installing again downloads them again."
+        Width = 520; Height = 48; Checked = $false; Visible = $hasCache; Margin = New-Object System.Windows.Forms.Padding(3, 12, 3, 3) }
+    $flow.Controls.Add($cacheBox)
+    $row = New-Object System.Windows.Forms.FlowLayoutPanel -Property @{ FlowDirection = 'RightToLeft'; Width = 520; Height = 40; Margin = New-Object System.Windows.Forms.Padding(3, 8, 3, 3) }
+    $no = New-Object System.Windows.Forms.Button -Property @{ Text = 'Cancel'; Width = 90; Height = 30; DialogResult = 'Cancel' }
+    $yes = New-Object System.Windows.Forms.Button -Property @{ Text = 'Uninstall'; Width = 90; Height = 30; DialogResult = 'Yes' }
+    $row.Controls.Add($no); $row.Controls.Add($yes)
+    $flow.Controls.Add($row)
+    $ask.Controls.Add($flow)
+    $ask.CancelButton = $no
+    $ask.Add_Shown({ [void]$no.Focus() })
+    $answer = $ask.ShowDialog($form)
+    $dropCache = $hasCache -and $cacheBox.Checked
+    $ask.Dispose()
+    if ($answer -ne 'Yes' -or (-not $items -and -not $dropCache)) { return }
+
+    Say "Uninstalling S3GM from $picked"
+    $targets = @($items | ForEach-Object { Join-Path $picked $_ })
+    if ($dropCache) { $targets += $cache }
+    foreach ($control in @($ok, $cancel, $unButton, $gmodBrowse, $gameBrowse)) { $control.Enabled = $false }
+    $form.UseWaitCursor = $true
+    # In the background (data\skate3 can be a few GB), while the window keeps answering.
+    $job = Start-Job -ScriptBlock {
+        param($paths)
+        foreach ($p in $paths) {
+            try {
+                $item = Get-Item -LiteralPath $p -Force -ErrorAction Stop
+                if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                    # A link: remove the link only, never what it points to.
+                    if ($item.PSIsContainer) { [IO.Directory]::Delete($p) } else { [IO.File]::Delete($p) }
+                } else {
+                    Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop
+                }
+                "ok`t$p"
+            } catch { "fail`t$p`t$($_.Exception.Message)" }
+        }
+    } -ArgumentList (, $targets)
+    while ($job.State -eq 'NotStarted' -or $job.State -eq 'Running') { Pump }
+    $lines = @(Receive-Job -Job $job -ErrorAction SilentlyContinue)
+    Remove-Job -Job $job -Force
+    $problems = @($lines | Where-Object { $_ -like "fail`t*" } | ForEach-Object { $f = $_ -split "`t", 3; "$($f[1]): $($f[2])" })
+    # materials\skate3 holds only the park pieces; leave it if anything else is in it.
+    $materials = Join-Path $picked 'materials\skate3'
+    if ((Test-Path -LiteralPath $materials) -and -not (Get-ChildItem -LiteralPath $materials -Force -ErrorAction SilentlyContinue)) {
+        Remove-Item -LiteralPath $materials -Force -ErrorAction SilentlyContinue
+    }
+    foreach ($line in $lines) { if ($line -like "ok`t*") { Say ('Removed ' + ($line -split "`t", 2)[1]) } }
+    foreach ($problem in $problems) { Say "Couldn't remove $problem" }
+    $form.UseWaitCursor = $false
+    if ($problems) {
+        $text = "S3GM is partly uninstalled. These couldn't be removed:`r`n`r`n" + ($problems -join "`r`n") + "`r`n`r`nClose Garry's Mod, then press Uninstall again."
+    } else {
+        $text = "S3GM is uninstalled from $picked."
+        if ($dropCache) { $text += "`r`n`r`nSetup's own downloads are deleted too." }
+    }
+    $steamapps = Split-Path (Split-Path (Split-Path $picked -Parent) -Parent) -Parent
+    if (Test-Path -LiteralPath (Join-Path $steamapps 'workshop\content\4000\3814357793')) {
+        $text += "`r`n`r`nYou're still subscribed to S3GM on the Steam Workshop. Unsubscribe there too, or Garry's Mod keeps loading it: $WorkshopUrl"
+    } else {
+        $text += "`r`n`r`nIf you ever subscribed to S3GM on the Steam Workshop, unsubscribe there too: $WorkshopUrl"
+    }
+    if ($problems) {
+        [void][System.Windows.Forms.MessageBox]::Show($form, $text, 'S3GM setup', 'OK', 'Warning')
+        foreach ($control in @($ok, $cancel, $unButton, $gmodBrowse, $gameBrowse)) { $control.Enabled = $true }
+        return
+    }
+    [void][System.Windows.Forms.MessageBox]::Show($form, $text, 'S3GM setup', 'OK', 'Information')
+    $script:uninstalled = $true
+    $form.Close()
+})
+$form.Controls.Add($unButton)
 $ok.Add_Click({
     $picked = GarrysmodIn $gmodBox.Text.Trim().Trim('"')
     if (-not $picked) {
@@ -398,6 +507,7 @@ $ok.Add_Click({
 $form.Controls.Add($ok); $form.Controls.Add($cancel)
 $form.AcceptButton = $ok; $form.CancelButton = $cancel
 if ($form.ShowDialog() -ne 'OK') {
+    if ($uninstalled) { exit 0 }
     Say 'Setup cancelled, so nothing was installed.'
     exit 0
 }
