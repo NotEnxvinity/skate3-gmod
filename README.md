@@ -95,16 +95,18 @@ Other players are solid. Every skater's simulation runs on their own computer,
 so each game checks its skater against the others and bails it when it runs
 into someone hard enough (a head-on meeting at pushing speed does it; side by
 side, or a slow catch-up, doesn't). A walking player can't be bailed: the
-skater who hits them bails, and the server shoves them. On foot, B (F on a
-keyboard) or R1 (Ctrl) attacks: with the board in your hand you smack with it
-(longer reach, can catch a few people), without it you punch, one hand then
-the other. Anyone hit on a board comes off it, anyone walking is shoved. The server decides:
+skater who hits them bails, and the server shoves them. On foot, hold R1 (Ctrl
+on a keyboard) like in Skate 3 and you keep attacking whoever is in front of
+you, players or NPCs; B (F) throws one swing. With the board in your hand you
+smack with it (longer reach, can catch up to three people), without it you
+punch, one hand then the other. Anyone hit on a board comes off it, anyone walking is shoved. The server decides:
 `skate3_player_collision 0` turns crashes off, `skate3_player_collision_speed`
 is the closing speed in metres a second that crashes (4), `skate3_player_hits 0`
 turns punches and swings off (as does a server that keeps players from hurting
 each other, such as Sandbox's `sbox_playershurtplayers 0`), and
 `skate3_hit_damage` is the health a punch takes (a swing takes twice; 0, the
-default, hurts nobody). `skate3_melee 0` takes your own punches and smacks
+default, hurts nobody), and `skate3_npc_hits 0` / `skate3_npc_hit_damage` do
+the same for NPCs (10 by default). `skate3_melee 0` takes your own punches and smacks
 off, and `skate3_debug_players 1` shows who is close and how fast you'd crash.
 
 ## Try the headless runner
