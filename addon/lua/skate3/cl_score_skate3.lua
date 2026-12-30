@@ -110,6 +110,7 @@ local CLEAN_SCORE = Color(150, 230, 255)
 local SKETCHY = Color(240, 60, 55)
 local SKETCHY_SCORE = Color(240, 95, 85)
 local TAG_H = 19
+local SEQ_HOLD, SEQ_FADE, NAME_LEAD = 1.4, 0.3, 0.15
 
 local function Tag(v, now)
 	local f = (now - (v.landAt or -math.huge)) / FRAME
@@ -172,7 +173,8 @@ function S3.Draw(v)
 	local now = v.now or RealTime()
 	if a <= 0 then return end
 	if v.meat then return Meat(v) end
-	local m = v.multiplier
+	-- A finished line keeps the multiplier it got to on the disc.
+	local m = v.live and v.multiplier or (v.banked and v.lineMult) or 1
 	local tier = m >= 3 and 3 or m >= 2 and 2 or 1
 	-- At x1 the retail game shows the empty disc: frosted, with the dark
 	-- track and the line timer's ring round it, but no label.
@@ -207,20 +209,33 @@ function S3.Draw(v)
 		end
 	end
 
-	local color = v.live and WHITE or (v.good and LINE or RED)
-	local big = v.live and v.sequence or v.banked or v.points
-	local setAlpha = v.live and Lerp(Ease((now - (v.scoreAt or -math.huge)) / SCORE_IN), 0.8, 1) or 1
-	local tag, tagColor, tagAlpha, tagX, scoreColor, wash = Tag(v, now)
-	if tag then color = Mix(color, scoreColor, wash) end
-	UI.Futura(big or v.points, SCORE_X, SCORE_Y, SCORE_H, color, a * setAlpha, TEXT_ALIGN_LEFT)
-	if tag and tagAlpha > 0 then
-		local x = SCORE_X + UI.FuturaWidth(big or v.points, SCORE_H) + 4 + tagX
-		UI.Futura(tag, x, SCORE_Y + 7, TAG_H, tagColor, a * tagAlpha, TEXT_ALIGN_LEFT)
+	-- The trick sequence's number (and the names over it) hold a moment after
+	-- landing, then fade, leaving the disc and LINE with the timer running
+	-- round it (the game's own clips: about 1.5 s, names a touch first).
+	local landed = v.live and v.seqEndAt and now - v.seqEndAt or -1
+	local numberA = math.Clamp(1 - (landed - SEQ_HOLD - NAME_LEAD) / SEQ_FADE, 0, 1)
+	local namesA = math.Clamp(1 - (landed - SEQ_HOLD) / SEQ_FADE, 0, 1)
+	-- A line that just finished shows no number of its own (the game just
+	-- lets it go): the disc and LINE with the total, fading with the widget.
+	local finished = not v.live and v.banked ~= nil
+	if finished then namesA = 0 end
+	if not finished and numberA > 0 then
+		local color = v.live and WHITE or (v.good and LINE or RED)
+		local big = v.live and v.sequence or v.points
+		local setAlpha = v.live and Lerp(Ease((now - (v.scoreAt or -math.huge)) / SCORE_IN), 0.8, 1) or 1
+		local tag, tagColor, tagAlpha, tagX, scoreColor, wash = Tag(v, now)
+		if tag then color = Mix(color, scoreColor, wash) end
+		UI.Futura(big or v.points, SCORE_X, SCORE_Y, SCORE_H, color, a * setAlpha * numberA, TEXT_ALIGN_LEFT)
+		if tag and tagAlpha > 0 then
+			local x = SCORE_X + UI.FuturaWidth(big or v.points, SCORE_H) + 4 + tagX
+			UI.Futura(tag, x, SCORE_Y + 7, TAG_H, tagColor, a * tagAlpha * numberA, TEXT_ALIGN_LEFT)
+		end
 	end
 	-- The line's total shows once there is a multiplier (at x1 the game
 	-- shows just the sequence's number beside the empty disc).
-	if v.live and v.line and m >= 1.01 then
-		UI.Futura("LINE: " .. v.line, LINE_X, LINE_Y, LINE_H, LINE, a * 0.9, TEXT_ALIGN_LEFT)
+	local total = v.live and v.line or finished and v.banked
+	if total and m >= 1.01 then
+		UI.Futura("LINE: " .. total, LINE_X, LINE_Y, LINE_H, LINE, a * 0.9, TEXT_ALIGN_LEFT)
 	end
 
 	if v.readouts and #v.readouts > 0 then Readouts(v.readouts, a, now) end
@@ -241,10 +256,10 @@ function S3.Draw(v)
 				local k = Ease((now - v.trickAt[idx]) / SHIFT)
 				size, alpha = Lerp(k, size * 1.25, size), Lerp(k, alpha * 0.5, alpha)
 			end
-			UI.Futura(stack[idx], TRICK_X, y, size, row == 1 and TRICK or OLDER, a * alpha, TEXT_ALIGN_LEFT)
+			UI.Futura(stack[idx], TRICK_X, y, size, row == 1 and TRICK or OLDER, a * alpha * namesA, TEXT_ALIGN_LEFT)
 		end
-	elseif v.trick and v.trick ~= "" then
-		UI.Futura(v.trick, TRICK_X, TRICK_Y, TRICK_H, TRICK, a * 0.8, TEXT_ALIGN_LEFT)
+	elseif v.live and v.trick and v.trick ~= "" then
+		UI.Futura(v.trick, TRICK_X, TRICK_Y, TRICK_H, TRICK, a * 0.8 * namesA, TEXT_ALIGN_LEFT)
 	end
 
 	-- FAKIE and SWITCH: the movie's curved labels on their dark arc left of

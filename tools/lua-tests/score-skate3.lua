@@ -72,4 +72,20 @@ ok(kinds > 3, "the glow flickers")
 c = draw({ live = true, multiplier = 2, timer = 0.5, sequence = "9", line = "9", tierAt = 0 })
 ok(find(c, "shape", "61").a == 255, "x2 glow steady")
 
+-- After landing the number and the names hold, then fade; LINE stays.
+local function drawStack(v) calls = {}; v.alpha, v.now, v.points, v.good = 1, now, v.points or "1", true; S3.Draw(v); return calls end
+c = drawStack({ live = true, multiplier = 2, timer = 0.6, sequence = "764", line = "764", seqEndAt = now - 0.5, tricks = { "Kickflip 180" }, trickAt = {} })
+ok(find(c, "text", "764").a == 1 and find(c, "text", "Kickflip 180").a > 0.8, "held just after landing")
+c = drawStack({ live = true, multiplier = 2, timer = 0.4, sequence = "764", line = "764", seqEndAt = now - 2.5, tricks = { "Kickflip 180" }, trickAt = {} })
+ok(not find(c, "text", "764") and find(c, "text", "LINE: 764"), "number gone, LINE stays")
+ok(find(c, "text", "Kickflip 180").a == 0, "names gone")
+ok(find(c, "sector", "38"), "the timer still runs round the disc")
+-- A finished line: no blue number, the disc keeps its multiplier, LINE shows the total.
+c = drawStack({ live = false, multiplier = 1, lineMult = 2, timer = 0, points = "+874", banked = "874", tricks = { "Kickflip" }, trickAt = {} })
+ok(not find(c, "text", "874") and not find(c, "text", "+874"), "no blue banked number")
+ok(find(c, "text", "LINE: 874"), "LINE shows the total")
+ok(find(c, "shape", "72"), "x2 stays on the disc")
+local name = find(c, "text", "Kickflip")
+ok(not name or name.a == 0, "no old trick name")
+
 print(n .. " score look cases pass")
