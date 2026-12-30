@@ -14,6 +14,8 @@ pub struct World {
     /// Grind rails, each a polyline of two or more points.
     pub rails: Vec<Vec<[f32; 3]>>,
     pub census: rails::RailCensus,
+    /// A line about each rail the player drew.
+    pub notes: Vec<String>,
 }
 
 /// Source collision triangles plus brushes given as planes. Triangles must be
@@ -66,7 +68,10 @@ fn drop_internal(tris: &mut Vec<[Vec3; 3]>) {
     let span = |t: &[Vec3; 3]| {
         let lo = t[0].min(t[1]).min(t[2]) - Vec3::splat(0.2);
         let hi = t[0].max(t[1]).max(t[2]) + Vec3::splat(0.2);
-        ((cell(lo.x), cell(lo.y), cell(lo.z)), (cell(hi.x), cell(hi.y), cell(hi.z)))
+        (
+            (cell(lo.x), cell(lo.y), cell(lo.z)),
+            (cell(hi.x), cell(hi.y), cell(hi.z)),
+        )
     };
     let cells = |a: (i32, i32, i32), b: (i32, i32, i32)| {
         (b.0 - a.0 + 1) as usize * (b.1 - a.1 + 1) as usize * (b.2 - a.2 + 1) as usize
@@ -112,7 +117,10 @@ fn drop_internal(tris: &mut Vec<[Vec3; 3]>) {
                 return 0.;
             }
         }
-        (1..poly.len() - 1).map(|m| (poly[m] - poly[0]).cross(poly[m + 1] - poly[0]).length()).sum::<f32>() * 0.5
+        (1..poly.len() - 1)
+            .map(|m| (poly[m] - poly[0]).cross(poly[m + 1] - poly[0]).length())
+            .sum::<f32>()
+            * 0.5
     };
     let mut stamp = vec![u32::MAX; tris.len()];
     let mut drop = vec![false; tris.len()];
@@ -183,8 +191,8 @@ pub fn finish(collected: &[[Vec3; 3]], fixes: &Fitted) -> World {
         collected
     };
     let (found, census) = rails::find(out);
-    let mut all_rails: Vec<Vec<[f32; 3]>> = fixes
-        .grinds()
+    let (drawn, notes) = fixes.snapped(out);
+    let mut all_rails: Vec<Vec<[f32; 3]>> = drawn
         .iter()
         .map(|rail| {
             rail.iter()
@@ -218,6 +226,7 @@ pub fn finish(collected: &[[Vec3; 3]], fixes: &Fitted) -> World {
             .collect(),
         rails: all_rails,
         census,
+        notes,
     }
 }
 
@@ -237,6 +246,11 @@ fn usable(p: &[Vec3; 3]) -> bool {
 pub struct Extra {
     pub triangles: Vec<[[f32; 3]; 3]>,
     pub rails: Vec<Vec<[f32; 3]>>,
+    /// The rails the player drew, fitted again now that the objects are there
+    /// to draw on, and a line about each. They take the place of the first
+    /// rails of the [`World`]. Empty with no objects.
+    pub drawn: Vec<Vec<[f32; 3]>>,
+    pub notes: Vec<String>,
 }
 
 /// `extra` (Source units, counterclockwise from outside) laid over `map`, the
@@ -254,6 +268,8 @@ pub fn extra(map: &[[[f32; 3]; 3]], extra: &[[Vec3; 3]], fixes: &Fitted) -> Extr
         return Extra {
             triangles: Vec::new(),
             rails: Vec::new(),
+            drawn: Vec::new(),
+            notes: Vec::new(),
         };
     }
     tris.extend(
@@ -261,21 +277,24 @@ pub fn extra(map: &[[[f32; 3]; 3]], extra: &[[Vec3; 3]], fixes: &Fitted) -> Extr
             .map(|t| t.map(|v| collision::from_skate(Vec3::from_array(v)))),
     );
     let (found, _) = rails::find_among(&tris, own);
+    let (drawn, notes) = fixes.snapped(&tris);
     tris.truncate(own);
     drop_internal(&mut tris);
+    let skate = |rails: Vec<Vec<Vec3>>| -> Vec<Vec<[f32; 3]>> {
+        let point = |p: Vec3| collision::to_skate(p).to_array();
+        rails
+            .into_iter()
+            .map(|rail| rail.into_iter().map(point).collect())
+            .collect()
+    };
     Extra {
         triangles: tris
             .into_iter()
             .map(|p| p.map(|v| collision::to_skate(v).to_array()))
             .collect(),
-        rails: found
-            .into_iter()
-            .map(|rail| {
-                rail.into_iter()
-                    .map(|p| collision::to_skate(p).to_array())
-                    .collect()
-            })
-            .collect(),
+        rails: skate(found),
+        drawn: skate(drawn),
+        notes,
     }
 }
 
@@ -320,7 +339,10 @@ mod tests {
         let brushes: Vec<_> = (0..6)
             .map(|i| {
                 let x = i as f32 * 160.;
-                box_brush(Vec3::new(x, 0., 0.), Vec3::new(x + 128., 48. + i as f32 * 8., 16.))
+                box_brush(
+                    Vec3::new(x, 0., 0.),
+                    Vec3::new(x + 128., 48. + i as f32 * 8., 16.),
+                )
             })
             .collect();
         let first = build(&[], &brushes).rails;
@@ -345,7 +367,10 @@ mod tests {
             let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize();
             n.x > 0.99 && t.iter().all(|v| (v.x - 64.).abs() < 1e-3) && t.iter().any(|v| v.z > 100.)
         });
-        assert!(tall_wall, "the part of the tall wall above the short block must stay");
+        assert!(
+            tall_wall,
+            "the part of the tall wall above the short block must stay"
+        );
     }
 
     #[test]
@@ -448,7 +473,10 @@ mod tests {
         .fit(&map);
         let ramped = finish(&map, &fixes);
         assert!(ramped.triangles.len() > plain.triangles.len());
-        assert_eq!(&ramped.triangles[..plain.triangles.len()], &plain.triangles[..]);
+        assert_eq!(
+            &ramped.triangles[..plain.triangles.len()],
+            &plain.triangles[..]
+        );
         let sorted = |w: &World| {
             let mut rails: Vec<String> = w.rails.iter().map(|r| format!("{r:?}")).collect();
             rails.sort();
@@ -512,7 +540,11 @@ mod tests {
         assert!(extra.rails.len() >= 2, "found {} rails", extra.rails.len());
         for rail in &extra.rails {
             for p in rail {
-                assert!((p[1] - 32. * 0.0254).abs() < 1e-3, "rail point {:?} isn't on the top", p);
+                assert!(
+                    (p[1] - 32. * 0.0254).abs() < 1e-3,
+                    "rail point {:?} isn't on the top",
+                    p
+                );
             }
         }
     }
@@ -539,6 +571,40 @@ mod tests {
                     || (p[2].abs() - 512. * 0.0254).abs() < 1e-3;
                 assert!(on_edge, "rail point {:?} is inside the floor", p);
             }
+        }
+    }
+
+    #[test]
+    fn a_rail_drawn_on_a_prop_goes_to_its_edge() {
+        let map = collect(
+            &[],
+            &[box_brush(
+                Vec3::new(-1024., -1024., -16.),
+                Vec3::new(1024., 1024., 0.),
+            )],
+        );
+        let mut prop = Vec::new();
+        let ledge = box_brush(Vec3::new(-128., 0., 0.), Vec3::new(128., 64., 18.));
+        for face in collision::brush_faces(&ledge) {
+            for i in 1..face.len() - 1 {
+                prop.push([face[0], face[i], face[i + 1]]);
+            }
+        }
+        let mut surfaces = Surfaces::default();
+        surfaces.rails = vec![vec![Vec3::new(-90., 9., 18.), Vec3::new(90., 9., 18.)]];
+        let fixes = surfaces.fit(&map);
+        let world = finish(&map, &fixes);
+        assert!(world.notes[0].starts_with("rail 1 at (-90 9 18): as you drew it"));
+        let extra = extra(&world.triangles, &prop, &fixes);
+        assert!(
+            extra.notes[0].ends_with("on the nearest edge"),
+            "{:?}",
+            extra.notes
+        );
+        assert_eq!(extra.drawn.len(), 1);
+        for p in &extra.drawn[0] {
+            let p = collision::from_skate(Vec3::from_array(*p));
+            assert!(p.y.abs() < 0.6 && (p.z - 18.).abs() < 0.1, "{p}");
         }
     }
 }

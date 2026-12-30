@@ -220,7 +220,8 @@ local function WatchBail(now, p)
 	wasBailing = bailing
 	-- Off the board by any road (a knock off that never counts as a bail).
 	local state = p.state or ""
-	if lastState:find("^Physics") and not state:find("^Physics") and not state:find("^Grind") then
+	if lastState ~= "" and state:find("^Biped") and not lastState:find("^Biped") and not lastState:find("^Wipeout")
+		and not lastState:find("^Teleport") and not lastState:find("^OffBoard") then
 		local at = V(p.pos)
 		print(("[skate3] off the board: %s -> %s%s | at %.0f %.0f %.0f, %.1f m/s"):format(
 			lastState, state, (p.bail and p.bail ~= "") and (" (last bail reason: " .. p.bail .. ")") or "", at.x, at.y, at.z, p.speed or 0))

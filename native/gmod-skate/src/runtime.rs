@@ -205,6 +205,8 @@ struct Rebuilt {
     rails: Arc<Vec<Vec<[f32; 3]>>>,
     fitted: Arc<Fitted>,
     generation: u64,
+    /// What became of each rail the player drew.
+    notes: Vec<String>,
 }
 
 /// Collision with props built off the simulation thread, ready to swap in.
@@ -216,6 +218,8 @@ struct Built {
     props: usize,
     /// Set when the build also redid the map for new surface fixes.
     rebuilt: Option<Rebuilt>,
+    /// What became of each rail the player drew, when that was worked out.
+    drawn_notes: Option<Vec<String>>,
 }
 
 /// The triangles of the moving brush entities where `live` has them now.
@@ -267,6 +271,7 @@ fn build_props(
                         rails: Arc::new(world.rails),
                         fitted: Arc::new(again),
                         generation: surfaces_gen,
+                        notes: world.notes,
                     }
                 });
                 if let Some(r) = &rebuilt {
@@ -279,6 +284,15 @@ fn build_props(
                 let mut triangles = base_triangles.to_vec();
                 triangles.extend(added.triangles);
                 let mut rails = base_rails.to_vec();
+                // A rail drawn on a prop: the map alone couldn't place it.
+                for (rail, drawn) in rails.iter_mut().zip(added.drawn) {
+                    *rail = drawn;
+                }
+                let drawn_notes = if added.notes.is_empty() {
+                    rebuilt.as_ref().map(|r| r.notes.clone())
+                } else {
+                    Some(added.notes)
+                };
                 // The engine counts rails in a u16; the map's own come first.
                 let room = (u16::MAX as usize).saturating_sub(rails.len());
                 rails.extend(added.rails.into_iter().take(room));
@@ -290,6 +304,7 @@ fn build_props(
                     rails,
                     props,
                     rebuilt,
+                    drawn_notes,
                 }
             }))
             .unwrap_or_else(|panic| Built {
@@ -302,6 +317,7 @@ fn build_props(
                 rails: Vec::new(),
                 props: 0,
                 rebuilt: None,
+                drawn_notes: None,
             });
             let _ = done.send(built);
         })
@@ -396,7 +412,13 @@ fn run(jobs: mpsc::Receiver<Job>, shared: Arc<Mutex<Shared>>) {
                         })
                         .collect();
                     let count = done.triangles.len();
-                    let notes = done.rebuilt.as_ref().map(|r| r.fitted.notes.clone());
+                    let regions = done.rebuilt.as_ref().map_or_else(
+                        || map.as_ref().map(|m| m.fitted.notes.clone()),
+                        |r| Some(r.fitted.notes.clone()),
+                    );
+                    let notes = done
+                        .drawn_notes
+                        .map(|drawn| [regions.unwrap_or_default(), drawn].concat());
                     if let Some(map) = map.as_mut() {
                         if let Some(r) = done.rebuilt {
                             map.base_triangles = r.triangles;
@@ -528,6 +550,7 @@ fn run(jobs: mpsc::Receiver<Job>, shared: Arc<Mutex<Shared>>) {
                             })
                             .collect();
                         let count = built.triangles.len();
+                        let notes = [&fitted.notes[..], &built.notes[..]].concat();
                         map = Some(MapWorld {
                             assets: assets.clone(),
                             triangles: built.triangles.clone(),
@@ -566,7 +589,7 @@ fn run(jobs: mpsc::Receiver<Job>, shared: Arc<Mutex<Shared>>) {
                             s.props = 0;
                             s.movers = mover_count;
                             s.doors = 0;
-                            s.surface_notes = map.as_ref().map(|m| m.fitted.notes.clone()).unwrap_or_default();
+                            s.surface_notes = notes.clone();
                             s.revision = s.revision.wrapping_add(1);
                         });
                     }

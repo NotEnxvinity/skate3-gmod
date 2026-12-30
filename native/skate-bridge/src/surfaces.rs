@@ -316,6 +316,31 @@ impl Fitted {
         &self.grinds
     }
 
+    /// Those rails moved to where the engine will grind them on `tris`, with a
+    /// line for the player about each. The line starts with what the tool
+    /// waits for: the rail's number and its first point as drawn.
+    pub fn snapped(&self, tris: &[[Vec3; 3]]) -> (Vec<Vec<Vec3>>, Vec<String>) {
+        use crate::rails::{Snapped, snap};
+        self.grinds
+            .iter()
+            .enumerate()
+            .map(|(i, line)| {
+                let (moved, how) = snap(tris, line);
+                let at = line.first().copied().unwrap_or_default();
+                let what = match how {
+                    Snapped::Air => "as you drew it, in the air",
+                    Snapped::Bar => "down the middle of the bar",
+                    Snapped::Edge => "on the nearest edge",
+                    Snapped::TooFar => {
+                        "kept as you drew it, with no edge close enough to move to. If it won't grind, draw it along a bar or an edge"
+                    }
+                };
+                let note = format!("rail {} at ({:.0} {:.0} {:.0}): {what}", i + 1, at.x, at.y, at.z);
+                (moved, note)
+            })
+            .unzip()
+    }
+
     /// Whether the fixes change triangles at all (rails alone don't).
     pub fn edits_triangles(&self) -> bool {
         !self.patches.is_empty() || !self.ignores.is_empty() || !self.laid.is_empty()
