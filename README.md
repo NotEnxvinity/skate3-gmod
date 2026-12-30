@@ -30,11 +30,11 @@ The Skate 3 host is a git dependency on
    on the Steam Workshop. That's the Lua
    addon; the Workshop can't carry the native skate engine, so that comes from
    the setup app (the way [G64](https://github.com/ckosmic/g64) does it).
-2. Download the **S3GM-vX.Y.Z.zip** for your computer (Windows/Linux, or the
-   Mac one) from the [latest release](https://github.com/NotEnxvinity/skate3-gmod/releases/latest)
+2. Download the **S3GM-vX.Y.Z.zip** (Windows and Linux) from the
+   [latest release](https://github.com/NotEnxvinity/skate3-gmod/releases/latest)
    and extract it. You get one folder, `S3GM-setup`.
-3. In it, run the setup for your computer: `S3GM-setup-Windows.bat`,
-   `S3GM-setup-Linux.sh` or `S3GM-setup-Mac.command`, and pick your Skate 3
+3. In it, run the setup for your computer, `S3GM-setup-Windows.bat` or
+   `S3GM-setup-Linux.sh`, and pick your Skate 3
    (Xbox 360) disc image (`.iso`), or `default.xex` in an extracted copy. It
    finds Garry's Mod, installs the skate module into `garrysmod/lua/bin`,
    converts what the mod needs from your disc into `garrysmod/data/skate3`,

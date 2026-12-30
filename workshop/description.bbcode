@@ -5,7 +5,7 @@ Skate 3's real skating in Garry's Mod: its own physics, flick-it tricks, grinds,
 
 [h2]Download and updates[/h2]
 [b]Updates and downloads live on GitHub now:[/b]
-[url=https://github.com/NotEnxvinity/skate3-gmod/releases]github.com/NotEnxvinity/skate3-gmod/releases[/url] (Windows / Linux / SteamOS and Mac zips, plus the source)
+[url=https://github.com/NotEnxvinity/skate3-gmod/releases]github.com/NotEnxvinity/skate3-gmod/releases[/url] (Windows / Linux / SteamOS zip, plus the source)
 Source code (GPL-3.0) and bug reports: [url=https://github.com/NotEnxvinity/skate3-gmod]github.com/NotEnxvinity/skate3-gmod[/url]
 [b]Setup video:[/b] [url=https://youtu.be/oGdIwMNwp14]https://youtu.be/oGdIwMNwp14[/url]
 Discord: Enxvinity's Atelier, channel gmod-releases.
@@ -39,7 +39,7 @@ Discord: Enxvinity's Atelier, channel gmod-releases.
 [list]
 [*][b]Your own copy of Skate 3 for Xbox 360, as a disc image (.iso).[/b] Nothing from EA's game ships here, ever. The setup reads what the mod needs from your disc on your own computer.
 [*]64-bit Garry's Mod: Steam > Garry's Mod > Properties > Betas > [b]x86-64[/b].
-[*]Linux / SteamOS (native or Proton), Windows, or a Mac (tested on Apple silicon). Use the GitHub download for your computer.
+[*]Linux / SteamOS (native or Proton) or Windows. Mac: no version since v2.6.0, use Windows Gmod in Wine.
 [*]A controller is recommended. Keyboard and mouse is early and experimental. On Steam Deck / SteamOS, Garry's Mod's controller layout must be a [b]Gamepad[/b] template, not keyboard and mouse.
 [/list]
 
@@ -47,7 +47,7 @@ Discord: Enxvinity's Atelier, channel gmod-releases.
 [olist]
 [*]Subscribe to this addon.
 [*]Download the zip for your computer from [url=https://github.com/NotEnxvinity/skate3-gmod/releases]GitHub Releases[/url] and [b]extract it anywhere[/b]. You get one folder: S3GM-setup. The Workshop can't carry the skate engine itself, so it comes from there, like G64 does.
-[*]Double-click the setup: [b]S3GM-setup-Windows.bat[/b] (Windows), [b]S3GM-setup-Linux.sh[/b] (Linux / SteamOS, pick Execute) or [b]S3GM-setup-Mac.command[/b] (Mac; if macOS blocks it: Privacy & Security > Open Anyway).
+[*]Double-click the setup: [b]S3GM-setup-Windows.bat[/b] (Windows) or [b]S3GM-setup-Linux.sh[/b] (Linux / SteamOS, pick Execute).
 [b]Windows blocked it?[/b] (Smart App Control or "Windows protected your PC"): delete the extracted folder, right-click the downloaded .zip > Properties > tick [b]Unblock[/b] > OK, then extract it again.
 [*]Check your [b]garrysmod[/b] folder (lowercase, inside GarrysMod) and your Skate 3 .iso, press Install. Leave "Skate 3's own sound engine" ticked (a few GB, a few more minutes). Updating? Run the new setup again.
 [*]Wait for "All set", press [b]Finish[/b], then load a map and equip [b]Skateboard[/b] (spawn menu > Weapons > Skate 3).
@@ -62,7 +62,7 @@ Spawn menu > Utilities > Skate 3: stance (regular or goofy), camera height, the 
 [h2]Uninstall[/h2]
 Easiest: run setup again and press [b]Uninstall...[/b]. It lists exactly what it deletes and asks first, and never touches your other addons. Then unsubscribe here.
 By hand: close Garry's Mod first. [b]Never delete the whole garrysmod folder[/b], other addons live in it. Delete only these S3GM folders and files inside your garrysmod folder: addons/skate3, data/skate3 (the big one), sound/skate3, materials/skate3, resource/fonts/s3gm_futura_b.ttf (and s3gm_futura.ttf from older versions), and gmcl_skate3_*.dll in lua/bin. On Windows also delete %LOCALAPPDATA%\skate3-gmod. Then unsubscribe here.
-Linux / SteamOS / Mac: set G to your garrysmod folder, then run:
+Linux / SteamOS: set G to your garrysmod folder, then run:
 [code]rm -rf ~/.cache/skate3-gmod "$G/addons/skate3" "$G/data/skate3" "$G/sound/skate3" "$G/materials/skate3" "$G"/resource/fonts/s3gm_futura*.ttf "$G"/lua/bin/gmcl_skate3_*.dll[/code]
 
 [h2]Known conflicts[/h2]

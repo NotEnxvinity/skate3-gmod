@@ -41,11 +41,9 @@ Video walkthrough of this whole install: https://youtu.be/oGdIwMNwp14
                        if it asks. If it only opens as text: right-click >
                        Properties > Permissions > Is executable, or run
                        "bash S3GM-setup-Linux.sh" in a terminal)
-     Mac:              S3GM-setup-Mac.command (in the Mac download, the
-                       zip ending in -Mac.zip. The first time macOS
-                       blocks it: System Settings >
-                       Privacy & Security > Open Anyway, or run
-                       "bash S3GM-setup-Mac.command" in Terminal)
+     Mac:              there is no Mac version from v2.6.0 on. Play the
+                       Windows version of Garry's Mod through Wine
+                       instead (v2.5.0 was the last Mac download)
 3. A window shows your garrysmod folder and your Skate 3 disc. Fix either
    with Browse, press Install, and wait for "All set". It shows the S3GM
    version it installed. The first run takes a few minutes.
@@ -121,7 +119,7 @@ props passable to the board again, skate3_enabled 0 turns the mode off.
 Uninstall
 ---------
 Run setup again and press Uninstall... (bottom left on Windows, right of
-Install on Linux and Mac). It lists exactly what it will delete from your
+Install on Linux). It lists exactly what it will delete from your
 garrysmod folder and asks first: only S3GM's own files (the addon, the skate
 module, what setup converted from your disc, your S3GM settings and Surface
 tool flags), never your other addons. Tick the box to also delete setup's own
