@@ -9,7 +9,7 @@
 --
 -- The well and the 56 trick arrows come from the player's disc (setup makes
 -- them: trickanalyser and gesture_item). The arrows are drawn for a regular
--- skater; goofy or riding switch mirrors them, as the game mirrors flicks.
+-- skater, exactly as the engine named the trick (no stance flip on top).
 -- Without the disc's art, or in the minimal and Half-Life 2 looks, a drawn
 -- gate shows the same line.
 --
@@ -43,6 +43,7 @@ local AFTER_LANDING, LONGEST = 0.4, 2.5
 local stick = { x = 0, y = 0 }
 local path = {} -- { x, y } stick positions, -1..1, up is +y
 local restSince = 0
+local usedAt = -math.huge -- when the trick stick was last pushed
 local alpha, lastDraw = 0, nil
 -- The trick's arrow: the disc's g_<name>, mirrored or not, when it came in,
 -- whether the skater has been in the air since, and when it clears.
@@ -67,6 +68,7 @@ function FlickIt.Reset()
 	stick.x, stick.y = 0, 0
 	path = {}
 	restSince = 0
+	usedAt = -math.huge
 	alpha, lastDraw = 0, nil
 	arrow = nil
 	lastLabel, lastCount = nil, nil
@@ -161,12 +163,6 @@ function FlickIt.Gesture(label)
 end
 
 
--- Natural stance: the same reading as the score's (cl_score.lua).
-local function Goofy()
-	local want = GetConVar("skate3_stance")
-	return not want or want:GetString() ~= "regular"
-end
-
 local function Clear()
 	arrow = nil
 	path = {}
@@ -183,10 +179,9 @@ function FlickIt.Watch(pose, now)
 	if new then
 		local gesture, mirror = FlickIt.Gesture(label)
 		if gesture then
-			-- The game draws the arrows for a regular skater and flips them
-			-- for the other stance: goofy, or riding switch.
-			local switch = sc.switch or sc.takeoff_switch
-			if Goofy() ~= (switch and true or false) then mirror = not mirror end
+			-- The engine's trick name is already the trick this rider did
+			-- (stance and switch included), so its arrow shows as it is:
+			-- a kickflip shows the kickflip arrow, goofy or regular.
 			arrow = { gesture = gesture, mirror = mirror, at = now, air = sc.air and true or false,
 				clear = now + LONGEST }
 		end
@@ -217,16 +212,18 @@ function FlickIt.Feed(input, analog, now, pose)
 	if pose and pose.state and pose.state:find("^Biped") then x, y = 0, 0 end
 	stick.x, stick.y = x, y
 	if x ~= 0 or y ~= 0 then
-		-- A push after a rest starts a new line (the arrow's line stays put
-		-- until it clears).
-		if not arrow then
-			if restSince and now - restSince >= REST_SPLIT then path = {} end
-			local last = path[#path]
-			if not last or math.abs(last[1] - x) + math.abs(last[2] - y) > 0.01 then
-				if #path < MAX_POINTS then path[#path + 1] = { x, y } end
-			end
+		-- A push after a rest starts a new line, and takes the last trick's
+		-- arrow with it: the well always shows the flick being done now.
+		if restSince and now - restSince >= REST_SPLIT then
+			path = {}
+			arrow = nil
+		end
+		local last = path[#path]
+		if not last or math.abs(last[1] - x) + math.abs(last[2] - y) > 0.01 then
+			if #path < MAX_POINTS then path[#path + 1] = { x, y } end
 		end
 		restSince = nil
+		usedAt = now
 	elseif not restSince then
 		restSince = now
 	end
@@ -367,23 +364,30 @@ end
 
 local function Right() return cv_pos:GetString() == "right" end
 
-local function DrawAnalyzer(a, now)
+local function DrawAnalyzer(a, now, drop)
 	local x, y
 	if Right() then
 		UI.BeginBottomRight()
-		x, y = 1280 - 140, 590
+		x, y = 1280 - 140, 590 + drop
 	else
 		-- The canvas centred along the bottom, as the game lays it out.
 		local s = math.min(ScrH() / 720, ScrW() / 1280)
 		UI.Begin((ScrW() - 1280 * s) / 2, ScrH() - 720 * s, s)
-		x, y = TA_X, TA_Y
+		x, y = TA_X, TA_Y + drop
 	end
 	Art("ta_backer", x, y, 1, a)
 	local size, arrowA, lineA = Arrow(now)
 	local cx, cy = UI.P(x, y)
 	local s = UI.Scale()
-	Line(cx, cy, REACH * s, math.max(1, LINE_W * s), ORANGE, a * lineA)
+	-- The arrow first, so the stick's line and its tip stay on top of it.
 	if size then Art(arrow.gesture, x, y, size, a * arrowA, arrow.mirror) end
+	Line(cx, cy, REACH * s, math.max(1, LINE_W * s), ORANGE, a * lineA)
+	-- Where the stick is now: a small orange tip, while it's pushed.
+	if stick.x ~= 0 or stick.y ~= 0 then
+		local nx, ny = cx + stick.x * REACH * s, cy - stick.y * REACH * s
+		Disc(nx, ny, math.max(2, 4 * s) + s, NUB_EDGE, a)
+		Disc(nx, ny, math.max(2, 4 * s), ORANGE, a)
+	end
 end
 
 ---------------------------------------------------------------------------
@@ -413,9 +417,10 @@ local function Place(style)
 	return ScrW() / 2, ScrH() - 148.5 * s, r, s
 end
 
-local function DrawGate(style, a, now)
+local function DrawGate(style, a, now, drop)
 	local look = LOOKS[style] or LOOKS.minimal
 	local cx, cy, R, s = Place(style)
+	cy = cy + drop * s
 	local nubR = R * 0.16
 	local reach = R - 3 * s
 	Disc(cx, cy, R, look.gate, a)
@@ -435,19 +440,26 @@ local function DrawGate(style, a, now)
 	Disc(nx, ny, nubR, look.nub, a)
 end
 
--- Shown whenever the skate mode is on (on foot as well, as in the game),
--- but not in a bail or while the L1 menu is up.
-local function Shown(pose)
+-- How long it stays after the stick was last pushed (with no arrow up).
+local LINGER = 0.6
+
+-- Shown only while there's something in it: the stick pushed, a line or an
+-- arrow up, and a moment after. Never in a bail or under the L1 menu.
+local function Shown(pose, now)
 	if not cv_on:GetBool() or not pose then return false end
 	if S3GM_Menu and S3GM_Menu.Visible() then return false end
-	return not (pose.state or ""):find("^Wipeout")
+	if (pose.state or ""):find("^Wipeout") then return false end
+	return arrow ~= nil or now - usedAt < LINGER
 end
 
-function FlickIt.Draw(pose)
+-- `drop`: how far down the landing thump has the score this frame (canvas
+-- pixels, 720 high); the widget goes down and back with it.
+function FlickIt.Draw(pose, drop)
 	local now = RealTime()
+	drop = tonumber(drop) or 0
 	local dt = lastDraw and math.Clamp(now - lastDraw, 0, 0.1) or 0
 	lastDraw = now
-	local target = Shown(pose) and 1 or 0
+	local target = Shown(pose, now) and 1 or 0
 	if alpha < target then alpha = math.min(target, alpha + dt / FADE)
 	elseif alpha > target then alpha = math.max(target, alpha - dt / FADE) end
 	if alpha <= 0 then
@@ -455,8 +467,8 @@ function FlickIt.Draw(pose)
 		return
 	end
 	local style = UI.Style()
-	if style == "skate3" and HasAnalyzer() then return DrawAnalyzer(alpha, now) end
-	DrawGate(style, alpha, now)
+	if style == "skate3" and HasAnalyzer() then return DrawAnalyzer(alpha, now, drop) end
+	DrawGate(style, alpha, now, drop)
 end
 
 S3GM_FlickIt = FlickIt
