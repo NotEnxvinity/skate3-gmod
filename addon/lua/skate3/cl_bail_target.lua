@@ -14,6 +14,9 @@ local Target = {}
 local cv = CreateClientConVar("skate3_bail_target", "2", true, false,
 	"Bail target: a bullseye where a bail through the air will land (2 only in Hall of Meat, the default, as Skate 3; 1 every bail; 0 off)", 0, 2)
 
+local cv_opacity = CreateClientConVar("skate3_bail_target_opacity", "0.55", true, false,
+	"How solid the bail target is drawn (0 invisible, 1 fully solid; Skate 3's lets the ground show through)", 0, 1)
+
 local UNITS = 39.37 -- map units per metre
 local GRAVITY = 9.8 * UNITS -- the bail's ragdoll falls at the engine's 9.8 m/s/s
 local TICK = 1 / 60
@@ -187,6 +190,8 @@ local function Ring(center, right, up, inner, outer, color, alpha)
 end
 
 local function DrawAt(pos, normal, alpha)
+	-- See-through like retail's, where the ground shows through the rings.
+	alpha = alpha * math.Clamp(cv_opacity:GetFloat(), 0, 1)
 	if alpha <= 0 then return end
 	local right = normal:Cross(math.abs(normal.z) < 0.9 and Vector(0, 0, 1) or Vector(1, 0, 0)):GetNormalized()
 	local up = normal:Cross(right)
