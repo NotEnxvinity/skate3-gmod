@@ -535,6 +535,8 @@ local LETTERS = { L_Bumper = "L1", X = "X", Y = "Y" }
 function UI.Arrow(name, cx, cy, size, color)
 	local shape = ARROWS[name]
 	if not shape then
+		-- The PlayStation set's face buttons are their symbols, tinted.
+		if UI.GlyphSet() == "playstation" and UI.PlayStationSymbol(name, cx, cy, size * 2.6, color) then return end
 		local letters = LETTERS[name]
 		if letters then
 			local X, Y = UI.P(cx, cy)
@@ -649,7 +651,7 @@ local function DrawList(look, style)
 	local last_ = math.min(n, first + MAX_ROWS - 1)
 	local shown = last_ - first + 1
 
-	local hint = list.onAdjust and "Up / Down  Select      Left / Right  Change      B  Back"
+	local hint = list.onAdjust and ("Up / Down  Select      Left / Right  Change      " .. UI.ButtonWord("B") .. "  Back")
 		or "Up / Down  Select      Right  Choose      Left  Back"
 	local width = math.max(look.Width(list.title or "", 20) + 40, look.Width(hint, 16) + 40, 360)
 	for i = first, last_ do
