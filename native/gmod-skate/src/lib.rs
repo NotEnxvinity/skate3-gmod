@@ -588,7 +588,7 @@ lua_fn!(get_pose, |lua| {
     lua.set_field(-2, c"fakie");
     lua.push_bool(score.switch);
     lua.set_field(-2, c"switch");
-    // The latest jump's spin (half turns, signed by the board's heading,
+    // The latest jump's spin (half turns, signed by the skater's turning,
     // counter-clockwise from above positive) and how it left the ground,
     // for naming spins the way Skate 3 does.
     for (name, value) in [

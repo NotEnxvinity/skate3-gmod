@@ -1,0 +1,772 @@
+Scores jumps, lines and the multiplier the way Skate 3 does. The pinned host
+threw away every jump's distance, height, height gain, spin and body flip
+points at the landing (it looked the five metrics up in the disc's trick table,
+which has no rows for them), so the number climbed in the air and then dropped,
+and the multiplier starved. Also: the line timer holds through the landing;
+spins follow the skater, not the board's flick; a quarter pipe is no standing
+hop; popping out of a manual keeps the sequence; the height gained joins at the
+landing instead of falling on the way down; a body flip counts after the grab
+is let go; landing in a manual pays its bonus; and a jump onto a rail isn't
+scored by how the previous jump landed. No thresholds or point values change:
+they are the player's own disc's.
+
+Most of it is ported from SK8-ENGINE/skate-3-rust-engine at 2e16697
+(crates/skate-game/src/scoring_runtime.rs and scoring_runtime/rotation.rs,
+GPL-3.0); all of it, the manual bonus and the per-jump landing judgement
+included, was checked against the retail executable. Late flips are left as
+they were: that engine's newer rule for them disagrees with the disc's program.
+scoring_runtime/tests.rs runs on made-up tuning, no disc needed. Applied on top
+of skate-host-zzzzzzzzz-landing.patch. License: GPL-3.0, like this project.
+
+diff --git a/skate/crates/skate-host/src/physics/frame.rs b/skate/crates/skate-host/src/physics/frame.rs
+index 1872aa4..2dc8a8f 100644
+--- a/skate/crates/skate-host/src/physics/frame.rs
++++ b/skate/crates/skate-host/src/physics/frame.rs
+@@ -316,7 +316,9 @@ pub(super) fn advance(
+     let score = &skater.animation.motion.score_packet;
+     let deck_frame = physics.board.part_transforms()[BodyId::Deck.index()];
+     let position = deck.rates.position;
+-    let velocity = deck.rates.linear_velocity;
++    // AirCollector82DA81BC..81E4 reads the damped centre of mass velocity, not
++    // the deck's, which the pop has already kicked about.
++    let velocity = skater.centre_of_mass_output.velocity;
+     let filtered = skater.player_state.filtered_output;
+     skater.scoring.advance(crate::scoring_runtime::Frame {
+         tick: tick as u32, dt: simulation.time_step,
+@@ -324,9 +326,11 @@ pub(super) fn advance(
+         state: skater.player_state.current() as u32,
+         descriptor: score.trick_names.first.or_else(||score.grab.map(|g|g.0)),
+         grind_id: filtered.map_or(-1, |f|f.grind.scorable_id), flags:score.flags,
+-        position:[position.x,position.y,position.z], velocity:[velocity.x,velocity.y,velocity.z],
++        position:[position.x,position.y,position.z], velocity:[velocity[0],velocity[1],velocity[2]],
+         forward:deck_frame.basis.columns[2],
+-        body_forward:{let r=skater.animated_skeleton.roots.animation_to_world;[r[2][0],r[2][1],r[2][2]]},
++        player_basis:std::array::from_fn(|i|std::array::from_fn(|j|skater.animated_skeleton.roots.animation_to_world[i][j])),
++        board_basis:deck_frame.basis.columns,
++        reckoning_up:std::array::from_fn(|i|f32::from_bits(skater.player_input.physical.reckoning.vector_96[i])),
+         switch:skater.animation.packet.riding_switch,fakie:skater.animation.packet.riding_fakie,
+         nollie:skater.animation.packet.weight_forwards,body_flip:skater.player_input.physical.air.flag_441!=0,
+         suspend_air:skater.player_input.physical.air.use_air_reckoning_452!=0,
+diff --git a/skate/crates/skate-host/src/scoring_runtime.rs b/skate/crates/skate-host/src/scoring_runtime.rs
+index 80b4317..d538b35 100644
+--- a/skate/crates/skate-host/src/scoring_runtime.rs
++++ b/skate/crates/skate-host/src/scoring_runtime.rs
+@@ -5,13 +5,18 @@ use skate_core::{
+     animation::output::attributes::AttributeName,
+     physics::filtered_state::FilteredCategory,
+     scoring::{
++        Scorable,
+         carrier::{Carrier, delay_ticks},
++        catalog::IDENTIFIERS,
+         conversions::LINKS,
+         session::Session,
+     },
+ };
+ use skate_data::{collections::Collections, scoring::ScoringData};
+ 
++#[path = "scoring_runtime/rotation.rs"]
++mod rotation;
++
+ #[derive(Clone, Copy, PartialEq, Eq)]
+ enum Collector {
+     None,
+@@ -32,9 +37,11 @@ pub(crate) struct Frame {
+     pub position: [f32; 3],
+     pub velocity: [f32; 3],
+     pub forward: [f32; 3],
+-    /// The skater's own forward (the animated skeleton's root), which a
+-    /// shuvit or a varial leaves where it is: the spin a trick name says.
+-    pub body_forward: [f32; 3],
++    /// The skater's root (the animated skeleton's), the board and the
++    /// reckoning's up: what a jump's spin is measured from.
++    pub player_basis: rotation::Basis,
++    pub board_basis: rotation::Basis,
++    pub reckoning_up: [f32; 3],
+     pub switch: bool,
+     pub fakie: bool,
+     pub nollie: bool,
+@@ -55,11 +62,11 @@ pub(crate) struct Runtime {
+     metric_started: [bool; 4],
+     start: [f32; 3],
+     previous: [f32; 3],
+-    previous_heading: f32,
++    rotation: rotation::Rotation,
+     spin: f32,
+     spin_turns: i32,
+-    body_spin: f32,
+-    previous_body_heading: f32,
++    body_flipped: bool,
++    line_hold_ticks: u32,
+     jump: u32,
+     takeoff: (bool, bool),
+     tricks: u32,
+@@ -99,11 +106,11 @@ impl Runtime {
+             metric_started: [false; 4],
+             start: [0.; 3],
+             previous: [0.; 3],
+-            previous_heading: 0.,
++            rotation: Default::default(),
+             spin: 0.,
+             spin_turns: 0,
+-            body_spin: 0.,
+-            previous_body_heading: 0.,
++            body_flipped: false,
++            line_hold_ticks: 0,
+             jump: 0,
+             takeoff: (false, false),
+             tricks: 0,
+@@ -405,21 +412,32 @@ impl Runtime {
+             if self.collector == Collector::Air {
+                 if complete {
+                     for (i, reward) in self.air_metrics.into_iter().enumerate() {
+-                        if let Some(d) = self.data.by_id(129 + i) {
+-                            self.session.holder.end_trick(d.metadata, reward);
+-                        }
++                        // ExitAir82DA86B4..86F4 credits the five built-in
++                        // metrics by ID. The disc has no VLT record for them,
++                        // so looking one up threw every jump's distance,
++                        // height and spin points away on landing.
++                        let id = 129 + i;
++                        let (_, class, score_type) = IDENTIFIERS[id];
++                        self.session.holder.end_trick(
++                            Scorable { id, class, score_type },
++                            reward,
++                        );
+                     }
+                 }
+                 self.session.holder.finish_collector();
+                 self.landing_countdown = 2;
++                // The finished jump starts with no landing judgement (retail
++                // copies a fresh record over the old one here), so a jump
++                // onto a rail isn't scored by how the last one landed.
++                self.clean = false;
++                self.sketchy = false;
+             }
+             self.collector = next;
+             self.start = f.position;
+             self.peak = f.position[1];
+             self.spin = 0.;
+-            self.previous_heading = f.forward[0].atan2(f.forward[2]);
+-            self.body_spin = 0.;
+-            self.previous_body_heading = f.body_forward[0].atan2(f.body_forward[2]);
++            self.rotation.reset(f.player_basis, f.board_basis);
++            self.body_flipped = false;
+             self.air_metrics = [0.; 5];
+             self.air_repetition = 1.;
+             self.air_repetition_set = false;
+@@ -440,9 +458,20 @@ impl Runtime {
+                 if previous_type == Some(5) {
+                     self.air_factor *= self.data.collector.scalar(0x690);
+                 }
+-                if f.velocity[0] * f.velocity[0] + f.velocity[2] * f.velocity[2]
+-                    < self.data.collector.scalar(0x66c).powi(2)
+-                {
++                // 82DA81E4..823C measures speed across the reckoning's up, not
++                // across the world's: leaving a quarter pipe straight up is
++                // no standing hop.
++                let up = f.reckoning_up;
++                let up_squared = up.iter().map(|v| v * v).sum::<f32>().max(1e-6);
++                let up_speed =
++                    f.velocity.iter().zip(up).map(|(v, u)| v * u).sum::<f32>() / up_squared;
++                let riding_speed_squared = f
++                    .velocity
++                    .iter()
++                    .zip(up)
++                    .map(|(v, u)| (v - u * up_speed).powi(2))
++                    .sum::<f32>();
++                if riding_speed_squared < self.data.collector.scalar(0x66c).powi(2) {
+                     self.air_factor *= self.data.collector.scalar(0x688);
+                 }
+                 if f.switch && !f.fakie {
+@@ -510,12 +539,14 @@ impl Runtime {
+             if self.collector_ticks > 5 || f.flags & 0x01000000 != 0 {
+                 self.sequence_active = true;
+             }
+-            let heading = f.forward[0].atan2(f.forward[2]);
+-            let delta = (heading - self.previous_heading + std::f32::consts::PI)
+-                .rem_euclid(std::f32::consts::TAU)
+-                - std::f32::consts::PI;
+-            self.spin += delta;
+-            self.previous_heading = heading;
++            // 82DA8BE0/82DAC880/82DAC9D0: the skater's root while a trick
++            // animates, otherwise the board. A shuvit is no spin.
++            self.spin = self.rotation.update(
++                f.player_basis,
++                f.board_basis,
++                f.reckoning_up,
++                self.carriers[0].is_some(),
++            );
+             self.peak = self.peak.max(f.position[1]);
+             let dx = f.position[0] - self.start[0];
+             let dz = f.position[2] - self.start[2];
+@@ -532,26 +563,25 @@ impl Runtime {
+             let turns =
+                 ((self.spin.to_degrees().abs() + self.data.collector.scalar(0x63c)) / 180.) as i32;
+             self.air_metrics[3] = self.data.collector.curve(0x370, (turns * 180) as f32) * scale;
+-            // The name counts the skater's turns, not the board's: a 360
+-            // Pop Shuvit on its own is no 360. Same tolerance as the score.
+-            let body = f.body_forward[0].atan2(f.body_forward[2]);
+-            self.body_spin += (body - self.previous_body_heading + std::f32::consts::PI)
+-                .rem_euclid(std::f32::consts::TAU)
+-                - std::f32::consts::PI;
+-            self.previous_body_heading = body;
+-            let body_turns = ((self.body_spin.to_degrees().abs()
+-                + self.data.collector.scalar(0x63c))
+-                / 180.) as i32;
+-            self.spin_turns = if self.body_spin < 0. { -body_turns } else { body_turns };
++            // The trick name says the same spin the points are for.
++            self.spin_turns = if self.spin < 0. { -turns } else { turns };
+             if f.body_flip
+                 && self.carriers[0]
+                     .as_ref()
+                     .is_some_and(|c| c.announced && c.scorable.class == 2)
+             {
++                // 82DA8EB8 keeps the flip once the grab is let go.
++                self.body_flipped = true;
++            }
++            if self.body_flipped {
+                 self.air_metrics[4] = self.data.collector.scalar(0x640) * scale;
+             }
+         }
+-        let active = self.carriers.iter().any(Option::is_some) || self.collector == Collector::Air;
++        // Ground IsSequenceActive82DAB3FC keeps the sequence going while
++        // ScoringTrick bit24 is set: the pop out of a manual.
++        let active = self.carriers.iter().any(Option::is_some)
++            || self.collector == Collector::Air
++            || self.collector == Collector::Ground && f.flags & 0x0100_0000 != 0;
+         self.idle_ticks = if active {
+             0
+         } else {
+@@ -575,6 +605,10 @@ impl Runtime {
+                 if self.collector == Collector::Grind {
+                     factor *= self.data.collector.scalar(0x628);
+                 }
++                // Landing straight into a manual pays extra.
++                if self.collector == Collector::Ground && self.carriers[1].is_some() {
++                    factor *= self.data.collector.scalar(0x624);
++                }
+                 if self.clean {
+                     factor *= self.data.collector.scalar(0x630);
+                 }
+@@ -606,13 +640,25 @@ impl Runtime {
+         } else {
+             1.
+         };
+-        self.session
++        // 82DA3624 holds the line timer through the whole sequence, the
++        // landing's settlement included (for a while, on the ground), so a
++        // line can't run out between a landing and its points.
++        let ground_hold_limit = (self.data.collector.scalar(0x5fc) * 60.) as u32;
++        let hold_line = self.sequence_active
++            && (self.collector != Collector::Ground || self.line_hold_ticks < ground_hold_limit);
++        let held = self
++            .session
+             .line
+-            .advance(f.dt, self.data.line_drain, line_scale, active);
++            .advance(f.dt, self.data.line_drain, line_scale, hold_line);
++        self.line_hold_ticks = if held && self.collector == Collector::Ground {
++            self.line_hold_ticks.saturating_add(1)
++        } else {
++            0
++        };
+         self.session
+             .combo
+             .timer
+-            .advance(f.dt, self.data.combo_drain, combo_scale, active);
++            .advance(f.dt, self.data.combo_drain, combo_scale, false);
+         let bailout = self.collector == Collector::None && self.sequence_active;
+         if self.sequence_active && (bailout || self.idle_ticks >= 3 && self.landing_countdown == 0)
+         {
+@@ -651,7 +697,15 @@ impl Runtime {
+                         })
+                     })
+                     .sum::<f32>()
+-                + self.air_metrics.iter().sum::<f32>())
++                // 82DA8FF8 leaves the height gained (metric 2) out until the
++                // landing: it falls again on the way down.
++                + self
++                    .air_metrics
++                    .iter()
++                    .enumerate()
++                    .filter(|(i, _)| *i != 2)
++                    .map(|(_, reward)| *reward)
++                    .sum::<f32>())
+                 * self.session.combo.multiplier;
+         }
+         if self.session.line.expired || f.teleported || bailout {
+@@ -662,3 +716,7 @@ impl Runtime {
+         Ok(())
+     }
+ }
++
++#[cfg(test)]
++#[path = "scoring_runtime/tests.rs"]
++mod tests;
+diff --git a/skate/crates/skate-host/src/scoring_runtime/rotation.rs b/skate/crates/skate-host/src/scoring_runtime/rotation.rs
+new file mode 100644
+index 0000000..e19c1f2
+--- /dev/null
++++ b/skate/crates/skate-host/src/scoring_runtime/rotation.rs
+@@ -0,0 +1,141 @@
++//! Skate 3 TU3 82DA8BE0, 82DAC880 and 82DAC9D0.
++//! Track the skater root while a trick animates; otherwise track the board
++//! projected against reckoning up. Deck flicks are not skater rotations.
++pub(super) type Basis = [[f32; 3]; 3];
++const IDENTITY: Basis = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
++fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
++    a.iter().zip(b).map(|(a, b)| a * b).sum()
++}
++fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
++    [
++        a[1] * b[2] - a[2] * b[1],
++        a[2] * b[0] - a[0] * b[2],
++        a[0] * b[1] - a[1] * b[0],
++    ]
++}
++fn normalized(v: [f32; 3]) -> Option<[f32; 3]> {
++    let length = dot(v, v).sqrt();
++    (length > 1e-6 && length.is_finite()).then(|| v.map(|x| x / length))
++}
++#[derive(Clone, Copy)]
++struct Tracker {
++    previous: Basis,
++    angle: f32,
++}
++impl Tracker {
++    fn reset(&mut self, basis: Basis) {
++        self.previous = basis;
++        self.angle = 0.;
++    }
++    fn update(&mut self, basis: Basis) {
++        let up = self.previous[1];
++        // Native double cross projects the new Z onto the previous Y plane.
++        if let Some(forward) = normalized(cross(cross(up, basis[2]), up)) {
++            let cosine = dot(forward, self.previous[2]);
++            // 82DACB20 rejects a discontinuity beyond a quarter turn per tick.
++            if cosine >= 0. {
++                self.angle += dot(cross(self.previous[2], forward), up).atan2(cosine);
++            }
++        }
++        self.previous = basis;
++    }
++}
++pub(super) struct Rotation {
++    player: Tracker,
++    board: Tracker,
++    banked: f32,
++    both: bool,
++}
++impl Default for Rotation {
++    fn default() -> Self {
++        Self {
++            player: Tracker {
++                previous: IDENTITY,
++                angle: 0.,
++            },
++            board: Tracker {
++                previous: IDENTITY,
++                angle: 0.,
++            },
++            banked: 0.,
++            both: false,
++        }
++    }
++}
++impl Rotation {
++    pub fn reset(&mut self, player: Basis, board: Basis) {
++        self.player.reset(player);
++        self.board.reset(board);
++        self.banked = 0.;
++        self.both = false;
++    }
++    pub fn update(&mut self, player: Basis, board: Basis, up: [f32; 3], trick: bool) -> f32 {
++        self.player.update(player);
++        if trick {
++            if self.both {
++                self.banked += self.player.angle;
++                self.player.reset(player);
++                self.both = false;
++            }
++            self.board.reset(board);
++        } else if self.both {
++            // 82D2CDC0 builds an orthonormal frame from reckoning up/deck Z.
++            if let Some(right) = normalized(cross(up, board[2])) {
++                if let Some(forward) = normalized(cross(right, up)) {
++                    self.board.update([right, up, forward]);
++                }
++            }
++        } else {
++            self.banked += self.player.angle;
++            self.player.reset(player);
++            self.board.reset(board);
++            self.both = true;
++        }
++        self.banked + self.board.angle + if self.both { 0. } else { self.player.angle }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    pub fn yaw(degrees: f32) -> Basis {
++        let (s, c) = degrees.to_radians().sin_cos();
++        [[c, 0., -s], [0., 1., 0.], [s, 0., c]]
++    }
++    #[test]
++    fn flick_rotation_is_excluded_and_root_spin_survives_heading_wrap() {
++        let mut r = Rotation::default();
++        r.reset(yaw(170.), yaw(170.));
++        let mut angle = 0.;
++        for step in 1..=72 {
++            angle = r.update(
++                yaw(170. + step as f32 * 5.),
++                yaw(170. + step as f32 * 10.),
++                [0., 1., 0.],
++                true,
++            );
++        }
++        assert!((angle.to_degrees() - 360.).abs() < 0.01);
++        r.reset(IDENTITY, IDENTITY);
++        for step in 1..=72 {
++            angle = r.update(IDENTITY, yaw(step as f32 * 5.), [0., 1., 0.], true);
++        }
++        assert!(angle.abs() < 1e-6);
++    }
++    #[test]
++    fn standalone_board_spin_is_not_double_counted_with_player() {
++        let mut r = Rotation::default();
++        r.reset(IDENTITY, IDENTITY);
++        r.update(IDENTITY, IDENTITY, [0., 1., 0.], false);
++        let mut angle = 0.;
++        for step in 1..=36 {
++            angle = r.update(
++                yaw(step as f32 * 5.),
++                yaw(step as f32 * 5.),
++                [0., 1., 0.],
++                false,
++            );
++        }
++        assert!((angle.to_degrees() - 180.).abs() < 0.01);
++    }
++}
+diff --git a/skate/crates/skate-host/src/scoring_runtime/tests.rs b/skate/crates/skate-host/src/scoring_runtime/tests.rs
+new file mode 100644
+index 0000000..8f802c8
+--- /dev/null
++++ b/skate/crates/skate-host/src/scoring_runtime/tests.rs
+@@ -0,0 +1,315 @@
++//! The scoring's rules on made-up tuning: no disc data here. Numbers are ours,
++//! the rules are the game's.
++use super::*;
++
++#[path = "../../../skate-data/src/scoring_fields.rs"]
++mod fields;
++
++const SCORABLE: &str = "Hash_6918469984A8C596";
++const TUNING: &str = "Hash_349215E2E817703C";
++const COLLECTOR: &str = "Hash_546C36B656038E04";
++const KICKFLIP: usize = 96;
++const DOUBLE_FLIP: usize = 97;
++const LATE_FLIP: usize = 105;
++const OLLIE: usize = 128;
++const GRAB: usize = 70;
++const GRIND: usize = 23;
++const MANUAL: usize = 3;
++const MANUAL_FLAG: u32 = 0x0400_0000;
++
++fn float(v: f32) -> serde_json::Value {
++    serde_json::json!({"type": "EA::Reflection::Float", "data": format!("{:08X}", v.to_bits())})
++}
++/// A curve from (0, y0) to (x1, y1).
++fn graph(y0: f32, x1: f32, y1: f32) -> serde_json::Value {
++    let words = [0f32; 4]
++        .into_iter()
++        .chain((0..8).map(|i| x1 * i as f32 / 7.))
++        .chain((0..8).map(|i| y0 + (y1 - y0) * i as f32 / 7.));
++    let data: String = words.map(|v| format!("{:08X}", v.to_bits())).collect();
++    serde_json::json!({"type": "Curve", "data": data})
++}
++fn data() -> Collections {
++    let mut collections = Vec::new();
++    let mut add = |class: &str, key: &str, fields: serde_json::Value| {
++        collections.push(serde_json::json!({"class": class, "key": key, "parent": "",
++            "source": "made up", "sha256": "", "fields": fields}));
++    };
++    let mut collector = serde_json::Map::new();
++    for &(offset, name, size) in fields::FIELDS {
++        let value = if size == 80 {
++            match offset {
++                0x320 => graph(0., 10., 40.),   // height gained
++                0x370 => graph(0., 720., 200.), // spin
++                0x3c0 => graph(0., 50., 100.),  // distance
++                0x410 => graph(0., 10., 60.),   // peak height
++                _ => graph(1., 100., 100.),
++            }
++        } else {
++            float(match offset {
++                0x5fc => 1.,   // seconds the ground holds the line
++                0x624 => 1.5,  // landing in a manual
++                0x630 => 1.25, // clean
++                0x620 => 0.5,  // sketchy
++                0x63c => 30.,  // degrees short of a half turn
++                0x640 => 80.,  // body flip
++                0x66c => 1.,   // slower than this is a standing hop
++                0x688 => 0.5,  // a standing hop's factor
++                _ => 1.,
++            })
++        };
++        collector.insert(name.into(), value);
++    }
++    add(COLLECTOR, "default", collector.into());
++    add(TUNING, "default", serde_json::json!({
++        "Hash_59D91EAABF033A24": graph(1., 8., 0.2),
++        "Hash_263B277F8CA17126": graph(1., 100., 1.),
++        "Hash_FE02A45231F7B06A": float(50.),
++        "Hash_57478337ACCFFF18": float(400.),
++        "Hash_88407506DC9780ED": float(50.),
++        "Hash_28767A5F961C7129": float(801.),
++        "Hash_829887D8C24A5B8A": float(50.), "Hash_4752056364FF91FE": float(1.5),
++        "Hash_FB8408A15C17A9D4": float(450.), "Hash_F4993A13ED7B44C1": float(2.),
++        "Hash_30AAE071A7868771": float(800.), "Hash_DC0C3853F6C5FC2E": float(3.),
++        "Hash_E36197BFC8EA1CAD": float(799.),
++        "Hash_2577DF0FCE5251E4": float(0.3),
++        "Hash_B0B56FF046508506": float(0.),
++        "Hash_6DC5982591F80A4C": float(1.),
++    }));
++    for id in [KICKFLIP, DOUBLE_FLIP, LATE_FLIP, OLLIE, GRAB, GRIND, MANUAL] {
++        let word = |v: u32| serde_json::json!({"type": "EA::Reflection::Int32", "data": format!("{v:08X}")});
++        add(SCORABLE, IDENTIFIERS[id].0, serde_json::json!({
++            "Hash_B2383F16252DFE8E": word(id as u32),
++            "Hash_843613E915014627": {"type": "EA::Reflection::Text", "data": IDENTIFIERS[id].0},
++            "Hash_937F62AE5C1ED284": word(20),
++            "TrickType": word(0),
++            "Hash_DC7F402E5680BA02": float(0.),
++            "Hash_2E90BC04042A0B5A": word(0),
++            "Hash_D34A84B044B60CE3": word(0),
++        }));
++    }
++    serde_json::from_value(serde_json::json!({"version": 1, "collections": collections})).unwrap()
++}
++fn runtime() -> Runtime {
++    Runtime::load(&data()).unwrap()
++}
++fn yaw(degrees: f32) -> rotation::Basis {
++    let (s, c) = degrees.to_radians().sin_cos();
++    [[c, 0., -s], [0., 1., 0.], [s, 0., c]]
++}
++fn frame(r: &Runtime, tick: u32, category: FilteredCategory, trick: Option<usize>) -> Frame {
++    Frame {
++        tick,
++        dt: 1. / 60.,
++        category,
++        state: if category == FilteredCategory::Air { 200 } else { 100 },
++        descriptor: trick.map(|id| r.data.by_id(id).unwrap().encoded_name),
++        grind_id: -1,
++        flags: 0,
++        position: [0., 1., 0.],
++        velocity: [0., 0., 8.],
++        forward: [0., 0., 1.],
++        player_basis: yaw(0.),
++        board_basis: yaw(0.),
++        reckoning_up: [0., 1., 0.],
++        switch: false,
++        fakie: false,
++        nollie: false,
++        body_flip: false,
++        suspend_air: false,
++        landing: Default::default(),
++        teleported: false,
++        reverting: false,
++    }
++}
++/// A second of air with a kickflip, a grab and a late flip in it: 20 m long,
++/// 5 m up and down again, turning `spin` degrees. Returns the score shown on
++/// the last frame before landing.
++fn big_air(r: &mut Runtime, from: u32, spin: f32) -> f32 {
++    let mut shown = 0f32;
++    for i in 0..60 {
++        let t = i as f32 / 59.;
++        let trick = [KICKFLIP, GRAB, LATE_FLIP][i as usize / 20];
++        let mut f = frame(r, from + i, FilteredCategory::Air, Some(trick));
++        f.position = [0., 1. + (t * std::f32::consts::PI).sin() * 5., t * 20.];
++        f.player_basis = yaw(spin * t);
++        f.board_basis = yaw(spin * t);
++        r.advance(f).unwrap();
++        if i > 6 {
++            assert!(r.sequence_score + 0.01 >= shown, "air score fell at tick {i}: {shown} -> {}", r.sequence_score);
++        }
++        shown = r.sequence_score;
++    }
++    shown
++}
++fn roll(r: &mut Runtime, from: u32, ticks: u32) {
++    for tick in from..from + ticks {
++        let mut f = frame(r, tick, FilteredCategory::Ground, None);
++        f.position = [0., 1., 20.];
++        r.advance(f).unwrap();
++    }
++}
++
++#[test]
++fn landing_keeps_every_point_the_air_showed() {
++    for multiplier in [1., 1.5, 2., 3.] {
++        let mut r = runtime();
++        r.session.combo.multiplier = multiplier;
++        r.session.line.points = 400.;
++        let shown = big_air(&mut r, 0, 360.);
++        assert!(r.air_metrics.iter().sum::<f32>() > 100.);
++        roll(&mut r, 60, 6);
++        let paid = r.session.holder.snapshot.last_reward;
++        assert!((paid - shown).abs() < 0.01, "x{multiplier}: showed {shown}, paid {paid}");
++        assert!((r.sequence_score - paid).abs() < 0.01);
++    }
++}
++
++#[test]
++fn height_gained_is_added_at_the_landing() {
++    let mut r = runtime();
++    for i in 0..60 {
++        let mut f = frame(&r, i, FilteredCategory::Air, Some(KICKFLIP));
++        f.position[1] = 1. + if i <= 30 { i as f32 / 3. } else { 10. - (i - 30) as f32 * 5. / 29. };
++        r.advance(f).unwrap();
++    }
++    let shown = r.sequence_score;
++    let gain = r.air_metrics[2];
++    assert!(gain > 0.);
++    roll(&mut r, 60, 6);
++    assert!((r.sequence_score - shown - gain).abs() < 0.01);
++}
++
++#[test]
++fn a_line_of_big_airs_climbs_to_x3() {
++    let mut r = runtime();
++    let mut tiers = Vec::new();
++    for jump in 0..8 {
++        big_air(&mut r, jump * 90, 360.);
++        roll(&mut r, jump * 90 + 60, 30);
++        tiers.push(r.session.combo.multiplier);
++    }
++    assert!(tiers.windows(2).all(|t| t[1] >= t[0]), "{tiers:?}");
++    assert_eq!(*tiers.last().unwrap(), 3., "{tiers:?}");
++}
++
++#[test]
++fn a_nearly_empty_line_survives_the_landing() {
++    let mut r = runtime();
++    r.session.combo.multiplier = 3.;
++    big_air(&mut r, 0, 0.);
++    r.session.line.points = 1.1;
++    roll(&mut r, 60, 6);
++    assert_eq!(r.session.combo.multiplier, 3.);
++    assert!(r.session.holder.snapshot.line > 0.);
++    // Rolling on without a trick still runs it out.
++    roll(&mut r, 66, 60 * 10);
++    assert_eq!(r.session.combo.multiplier, 1.);
++}
++
++#[test]
++fn a_shuvit_is_no_spin_and_a_spin_is_paid_once() {
++    for (player, board, turns) in [(0., 360., 0), (360., 720., 2), (-180., -180., -1)] {
++        let mut r = runtime();
++        for i in 0..60 {
++            let t = i as f32 / 59.;
++            let mut f = frame(&r, i, FilteredCategory::Air, Some(KICKFLIP));
++            f.player_basis = yaw(player * t);
++            f.board_basis = yaw(board * t);
++            r.advance(f).unwrap();
++        }
++        assert_eq!(r.spin_turns, turns);
++        assert_eq!(r.air_metrics[3] > 0., turns != 0);
++    }
++}
++
++#[test]
++fn leaving_a_quarter_pipe_is_no_standing_hop() {
++    let factor = |velocity, up| {
++        let mut r = runtime();
++        let mut f = frame(&r, 0, FilteredCategory::Air, Some(KICKFLIP));
++        f.velocity = velocity;
++        f.reckoning_up = up;
++        r.advance(f).unwrap();
++        r.air_factor
++    };
++    assert_eq!(factor([0., 0., 8.], [0., 1., 0.]), 1.);
++    assert_eq!(factor([0., 8., 0.], [0., 0., 1.]), 1.);
++    assert_eq!(factor([0., 8., 0.], [0., 1., 0.]), 0.5);
++}
++
++#[test]
++fn a_flip_after_another_trick_keeps_the_first_ones_points() {
++    // A double flip replaces the kickflip it grew out of; a late flip doesn't
++    // replace the ollie before it.
++    for (first, second, kept) in [(OLLIE, LATE_FLIP, 40.), (KICKFLIP, DOUBLE_FLIP, 20.)] {
++        let mut r = runtime();
++        for i in 0..30 {
++            let f = frame(&r, i, FilteredCategory::Air, Some(if i < 15 { first } else { second }));
++            r.advance(f).unwrap();
++        }
++        roll(&mut r, 30, 6);
++        assert!((r.session.holder.snapshot.last_reward - kept).abs() < 0.01, "{}", r.session.holder.snapshot.last_reward);
++    }
++}
++
++#[test]
++fn a_rail_is_not_scored_by_the_last_landing() {
++    let mut r = runtime();
++    big_air(&mut r, 0, 0.);
++    for i in 60..66 {
++        let mut f = frame(&r, i, FilteredCategory::Ground, None);
++        f.landing.landing_data_167 = i == 60;
++        r.advance(f).unwrap();
++    }
++    assert_eq!(r.landing, 1);
++    let line = r.session.holder.snapshot.line;
++    big_air(&mut r, 100, 0.);
++    for i in 160..164 {
++        let mut f = frame(&r, i, FilteredCategory::Grind, None);
++        f.grind_id = GRIND as i32;
++        r.advance(f).unwrap();
++    }
++    assert_eq!((r.landing, r.landings), (0, 2));
++    assert!(r.session.holder.snapshot.line >= line);
++}
++
++#[test]
++fn landing_in_a_manual_pays_extra_and_popping_out_keeps_the_sequence() {
++    let mut plain = runtime();
++    big_air(&mut plain, 0, 0.);
++    roll(&mut plain, 60, 6);
++    let mut r = runtime();
++    big_air(&mut r, 0, 0.);
++    for i in 60..120 {
++        let mut f = frame(&r, i, FilteredCategory::Ground, None);
++        f.flags = MANUAL_FLAG;
++        r.advance(f).unwrap();
++        if i == 63 {
++            let ratio = r.session.holder.snapshot.accumulated / plain.session.holder.snapshot.last_reward;
++            assert!((ratio - 1.5).abs() < 0.01, "{ratio}");
++        }
++    }
++    let before = r.sequence_score;
++    for i in 120..135 {
++        let mut f = frame(&r, i, FilteredCategory::Ground, Some(KICKFLIP));
++        f.flags = 0x0100_0000;
++        r.advance(f).unwrap();
++        assert!(r.sequence_active, "the pop paid the manual out at tick {i}");
++    }
++    let mut f = frame(&r, 135, FilteredCategory::Air, Some(KICKFLIP));
++    f.position = [0., 1., 0.];
++    r.advance(f).unwrap();
++    assert!(r.sequence_score >= before);
++}
++
++#[test]
++fn a_bail_still_loses_the_air() {
++    let mut r = runtime();
++    big_air(&mut r, 0, 360.);
++    let f = frame(&r, 60, FilteredCategory::Wipeout, None);
++    r.advance(f).unwrap();
++    assert_eq!(r.sequence_score, 0.);
++    assert_eq!(r.session.combo.multiplier, 1.);
++    assert_eq!(r.session.holder.snapshot.completed_lines, 0.);
++}
