@@ -247,6 +247,9 @@ local lastLabel = ""
 local lastName -- the latest row's name, spin and all
 local lastSeq = 0 -- the last trick sequence's score, the big number in Skate 3's look
 local wasLive = false
+-- When the trick sequence last landed (the number and names fade a moment
+-- after, as in the game), and the multiplier the line got to.
+local seqEndAt, lineMult = nil, 1
 -- Distance readouts (Skate 3's "Air Distance 30.2 ft" boxes). They only show a
 -- number: no score comes with them. Garry's Mod units are inches.
 local readouts = {} -- { air = { feet, at }, manual = { feet, at } }
@@ -461,11 +464,16 @@ local function Update(pose)
 	Distances(pose, sc, bailing, now)
 	if live then
 		if not wasLive then
-			tricks, trickAt, trickInfo, lastLabel, lastSeq, readouts, lastMult, tierAt = {}, {}, {}, "", 0, {}, 1, -math.huge
+			-- A fresh line. The engine still holds the last line's trick name,
+			-- so lastLabel stays: only a trick called from now on gets a row
+			-- (else the old trick showed again as the score came back).
+			tricks, trickAt, trickInfo, lastSeq, readouts, lastMult, tierAt = {}, {}, {}, 0, {}, 1, -math.huge
+			lastName, lastTrick, seqEndAt = nil, "", nil
 		end
+		if sc.active then seqEndAt = nil elseif not seqEndAt then seqEndAt = now end
+		lineMult = sc.multiplier
 		seenAt = now
 		shown = sc.line + (sc.active and sc.sequence or 0)
-		if sc.trick ~= "" then lastTrick = sc.trick end
 		if sc.active and sc.sequence > 0 then
 			if sc.sequence ~= lastSeq then scoreAt = now end
 			lastSeq = sc.sequence
@@ -475,6 +483,8 @@ local function Update(pose)
 		if sc.multiplier >= 2 and math.floor(math.min(sc.multiplier, 3)) > math.floor(math.min(lastMult, 3)) then tierAt = now end
 		lastMult = sc.multiplier
 		UpdateStack(sc, now)
+		local top = trickInfo[#trickInfo]
+		if top and top.label then lastTrick = top.label end
 		if tricks[#tricks] and tricks[#tricks] ~= "" then lastName = tricks[#tricks] end
 	end
 	wasLive = live
@@ -506,6 +516,8 @@ local function Update(pose)
 		multAt = multAt,
 		tierAt = tierAt,
 		landing = landing,
+		seqEndAt = live and seqEndAt or nil,
+		lineMult = lineMult,
 		landAt = landAt,
 		sequence = Points(lastSeq > 0 and lastSeq or shown),
 		line = Points(shown),
@@ -678,6 +690,7 @@ function Score.Reset()
 	lastName, lastCount, groundTrick = nil, nil, nil
 	scoreAt, multAt, lastMult, tierAt = -math.huge, -math.huge, 1, -math.huge
 	landing, landAt, landings = 0, -math.huge, nil
+	seqEndAt, lineMult = nil, 1
 	readouts, airFrom, manualLast = {}, nil, nil
 	thumpAt, thumpSize, thumpTop, thumpLast = -math.huge, 1, nil, nil
 end
