@@ -145,7 +145,8 @@ for _, c in ipairs(cases) do
 end
 
 -- A new trick from the engine brings its arrow; the line stays with it;
--- goofy or switch mirrors it; landing clears both.
+-- stance never flips it (the engine's name is already the rider's trick);
+-- landing clears both.
 FlickIt.Reset()
 for i = 0, 10 do
 	clock = 3 + i / 60
@@ -174,17 +175,29 @@ ok(FlickIt.Shown() == nil, "and it clears in time")
 stance = "goofy"
 FlickIt.Feed(nil, nil, 20, { score = { trick = "ID_TRICK_FLIP_KICKFLIP", tricks = 4 } })
 g, m = FlickIt.Shown()
-ok(g == "g_ollie_kickflip" and m == true, "goofy mirrors")
+ok(g == "g_ollie_kickflip" and m == false, "goofy: a kickflip shows the kickflip arrow")
 FlickIt.Feed(nil, nil, 20, { score = { trick = "ID_TRICK_FLIP_KICKFLIP", tricks = 5, switch = true } })
 g, m = FlickIt.Shown()
-ok(m == false, "goofy riding switch is the regular arrow")
+ok(m == false, "riding switch: still the kickflip arrow")
 stance = "regular"
+FlickIt.Feed(nil, nil, 20, { score = { trick = "ID_TRICK_FLIP_KICKFLIP", tricks = 6, switch = true, takeoff_switch = true } })
+g, m = FlickIt.Shown()
+ok(m == false, "regular riding switch: still the kickflip arrow")
+
+-- A new push after a rest starts a fresh line and drops the old arrow.
+FlickIt.Reset()
+FlickIt.Feed({ rx = 0, ry = 32767 }, nil, 30, { score = { trick = "", tricks = 0 } })
+FlickIt.Feed({ rx = 0, ry = 32767 }, nil, 30.02, { score = { trick = "ID_TRICK_FLIP_KICKFLIP", tricks = 1, air = true } })
+FlickIt.Feed({ rx = 0, ry = 0 }, nil, 30.1, { score = { trick = "ID_TRICK_FLIP_KICKFLIP", tricks = 1, air = true } })
+FlickIt.Feed({ rx = 32767, ry = 0 }, nil, 30.5, { score = { trick = "ID_TRICK_FLIP_KICKFLIP", tricks = 1, air = true } })
+g, _, line = FlickIt.Shown()
+ok(g == nil and line == 1, "a new flick clears the last arrow and starts a new line")
 
 -- The Skate 3 look draws the disc's analyzer when setup made it.
 local quads = 0
 local function piece(tex) return { tex = tex, quad = { { -10, -10, 0, 0 }, { 10, -10, 1, 0 }, { 10, 10, 1, 1 }, { -10, 10, 0, 1 } }, color = { 1, 1, 1, 1 } } end
 local art = { shapes = { ta_backer = { piece("ta1"), piece("ta1") }, ta_well = { piece("gi129") },
-	g_ollie = { piece("gi1") }, g_ollie_kickflip = { piece("gi6") } },
+	g_ollie = { piece("gi1") }, g_ollie_kickflip = { piece("gi6") }, g_ollie_underflip_shuv = { piece("gi7") } },
 	analyzer = { label = "ID_CAC_RIGHTANALOG_ABBREVIATION", label_x = 28, label_y = 22.8, label_h = 12, label_color = "#ff778594" } }
 S3GM_UI.Art = function() return art end
 S3GM_UI.Quad = function(tex, q, dx, dy, k, r, g_, b, a)
@@ -210,14 +223,37 @@ for i = 0, 40 do
 	FlickIt.Draw({ state = "Skating" })
 end
 ok(quads == 3 and polys >= 1, "the analyzer draws the backer, the line and the arrow")
-stance = "regular"
 FlickIt.Reset()
 FlickIt.Feed(nil, nil, clock, { state = "Skating", score = { trick = "ID_TRICK_FLIP_KICKFLIP", tricks = 1 } })
-stance = "goofy"
-FlickIt.Feed(nil, nil, clock, { state = "Skating", score = { trick = "ID_TRICK_FLIP_KICKFLIP", tricks = 2 } })
-for i = 1, 40 do clock = clock + 1 / 60; FlickIt.Draw({ state = "Skating" }) end
+FlickIt.Feed(nil, nil, clock, { state = "Skating", score = { trick = "ID_TRICK_FLIP_FSPOPSHUV_UNDERFLIP", tricks = 2 } })
+ok(select(2, FlickIt.Shown()) == true, "the FS underflip shuv is the mirrored arrow")
+for i = 1, 40 do clock = clock + 1 / 60; quads = 0; FlickIt.Draw({ state = "Skating" }) end
 ok(quads > 0, "a mirrored arrow still draws")
-stance = "regular"
+
+-- Nothing to show: it fades away (no more always-on widget).
+FlickIt.Reset()
+for i = 1, 30 do clock = clock + 1 / 60; FlickIt.Feed(nil, nil, clock, { state = "Skating", score = { trick = "", tricks = 9 } }); FlickIt.Draw({ state = "Skating" }) end
+ok(select(4, FlickIt.State()) == 0, "idle: hidden")
+FlickIt.Feed({ rx = 32767, ry = 0 }, nil, clock, { state = "Skating", score = { trick = "", tricks = 9 } })
+for i = 1, 20 do clock = clock + 1 / 60; FlickIt.Draw({ state = "Skating" }) end
+ok(select(4, FlickIt.State()) > 0, "a push brings it up")
+for i = 1, 90 do clock = clock + 1 / 60; FlickIt.Feed({ rx = 0, ry = 0 }, nil, clock, { state = "Skating", score = { trick = "", tricks = 9 } }); FlickIt.Draw({ state = "Skating" }) end
+ok(select(4, FlickIt.State()) == 0, "and it goes again after a moment")
+
+-- The landing thump takes it down with the score; the live stick tip draws.
+local ys = {}
+local realPoly = surface.DrawPoly
+surface.DrawPoly = function(p) ys[#ys + 1] = p[1].y; realPoly(p) end
+FlickIt.Feed({ rx = 32767, ry = 0 }, nil, clock, { state = "Skating", score = { trick = "", tricks = 9 } })
+for i = 1, 20 do clock = clock + 1 / 60; FlickIt.Draw({ state = "Skating" }, 0) end
+ys = {}
+FlickIt.Draw({ state = "Skating" }, 0)
+local still = ys[#ys]
+ok(still, "the stick's tip draws")
+ys = {}
+FlickIt.Draw({ state = "Skating" }, 40)
+ok(ys[#ys] > still + 30, "the thump moves it down")
+surface.DrawPoly = realPoly
 for i = 1, 40 do clock = clock + 1 / 60; FlickIt.Draw({ state = "WipeoutFall" }) end
 ok(FlickIt.Shown() == nil, "a bail hides it and empties the well")
 

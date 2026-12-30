@@ -760,7 +760,7 @@ end)
 hook.Add("HUDPaint", "skate3_score", function()
 	if active and pose and not Skater.Skip.score then
 		Score.Draw(pose)
-		FlickIt.Draw(pose)
+		FlickIt.Draw(pose, Score.Thump(RealTime()))
 		Menu.Draw(pose)
 	end
 end)
