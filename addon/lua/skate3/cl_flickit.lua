@@ -9,7 +9,8 @@
 --
 -- The well and the 56 trick arrows come from the player's disc (setup makes
 -- them: trickanalyser and gesture_item). The arrows are drawn for a regular
--- skater, exactly as the engine named the trick (no stance flip on top).
+-- skater and turned to the side the stick actually flicked, so the arrow
+-- always matches the line, in either stance.
 -- Without the disc's art, or in the minimal and Half-Life 2 looks, a drawn
 -- gate shows the same line.
 --
@@ -174,15 +175,26 @@ function FlickIt.Watch(pose, now)
 	local sc = pose and pose.score
 	if not sc then return end
 	local label, count = sc.trick or "", sc.tricks
-	local new = label ~= "" and (label ~= lastLabel or (count ~= nil and count ~= lastCount))
+	-- The first look after a reset only learns what the engine still holds
+	-- (its last trick stays named): that's no new trick.
+	local new = lastLabel ~= nil and label ~= "" and (label ~= lastLabel or (count ~= nil and count ~= lastCount))
 	lastLabel, lastCount = label, count
-	if new then
+	if new and not (pose.state or ""):find("^Biped") then
 		local gesture, mirror = FlickIt.Gesture(label)
 		if gesture then
-			-- The engine's trick name is already the trick this rider did
-			-- (stance and switch included), so its arrow shows as it is:
-			-- a kickflip shows the kickflip arrow, goofy or regular.
-			arrow = { gesture = gesture, mirror = mirror, at = now, air = sc.air and true or false,
+			-- Which way round: the way the stick actually went. The flick's
+			-- end (the latest point well out from the middle) says left or
+			-- right, and the arrow is turned to the same side when drawn, so
+			-- it always matches the line, whatever the stance.
+			local side
+			for i = #path, 1, -1 do
+				local p = path[i]
+				if p[1] * p[1] + p[2] * p[2] > 0.36 then
+					if math.abs(p[1]) > 0.3 then side = p[1] > 0 and 1 or -1 end
+					break
+				end
+			end
+			arrow = { gesture = gesture, mirror = mirror, side = side, at = now, air = sc.air and true or false,
 				clear = now + LONGEST }
 		end
 	end
@@ -284,11 +296,13 @@ local function Segment(x0, y0, x1, y1, w)
 	local len = math.sqrt(dx * dx + dy * dy)
 	if len < 0.01 then return end
 	local nx, ny = -dy / len * w / 2, dx / len * w / 2
+	-- Clockwise on screen: Garry's Mod drops polygons wound the other way,
+	-- which is why the line never showed.
 	local q = segQuad
-	q[1].x, q[1].y = x0 + nx, y0 + ny
-	q[2].x, q[2].y = x1 + nx, y1 + ny
-	q[3].x, q[3].y = x1 - nx, y1 - ny
-	q[4].x, q[4].y = x0 - nx, y0 - ny
+	q[1].x, q[1].y = x0 - nx, y0 - ny
+	q[2].x, q[2].y = x1 - nx, y1 - ny
+	q[3].x, q[3].y = x1 + nx, y1 + ny
+	q[4].x, q[4].y = x0 + nx, y0 + ny
 	surface.DrawPoly(q)
 end
 
@@ -357,6 +371,28 @@ local function Art(id, dx, dy, k, a, mirror)
 	return true
 end
 
+-- Which side of the middle an arrow's art leans to (-1 left, 1 right, nil
+-- for one that goes straight up or down), from its quads' corners.
+local artSide = {}
+local function ArtSide(id)
+	if artSide[id] ~= nil then return artSide[id] or nil end
+	local art = UI.Art()
+	local shape = art and art.shapes[id]
+	if not shape then return nil end
+	local sum, n, lo, hi = 0, 0, math.huge, -math.huge
+	for _, piece in ipairs(shape) do
+		for j = 1, 4 do
+			local x = piece.quad[j][1]
+			sum, n = sum + x, n + 1
+			lo, hi = math.min(lo, x), math.max(hi, x)
+		end
+	end
+	local mean = n > 0 and sum / n or 0
+	local side = math.abs(mean) > 0.08 * math.max(hi - lo, 1) and (mean > 0 and 1 or -1) or false
+	artSide[id] = side
+	return side or nil
+end
+
 local function HasAnalyzer()
 	local art = UI.Art()
 	return art ~= nil and art.shapes ~= nil and art.shapes.ta_backer ~= nil and art.shapes.g_ollie ~= nil
@@ -380,7 +416,12 @@ local function DrawAnalyzer(a, now, drop)
 	local cx, cy = UI.P(x, y)
 	local s = UI.Scale()
 	-- The arrow first, so the stick's line and its tip stay on top of it.
-	if size then Art(arrow.gesture, x, y, size, a * arrowA, arrow.mirror) end
+	if size then
+		local mirror = arrow.mirror
+		local side = arrow.side and ArtSide(arrow.gesture)
+		if side then mirror = side ~= arrow.side end
+		Art(arrow.gesture, x, y, size, a * arrowA, mirror)
+	end
 	Line(cx, cy, REACH * s, math.max(1, LINE_W * s), ORANGE, a * lineA)
 	-- Where the stick is now: a small orange tip, while it's pushed.
 	if stick.x ~= 0 or stick.y ~= 0 then
