@@ -519,4 +519,35 @@ function UI.CurrentToast()
 	if toast.text and alpha > 0 then return toast.text, alpha end
 end
 
+-- Draws the toast top centre, on a small dark box, clear of the score (bottom
+-- left), the L1 menu (top left) and the flick-it stick (bottom). It slides
+-- down a little as it comes in. The Skate 3 look writes it in Futura, the
+-- minimal look in its own font.
+local TOAST_Y, TOAST_H, TOAST_IN = 40, 20, 0.15
+function UI.DrawToast()
+	local text, alpha = UI.CurrentToast()
+	if not text then return end
+	local s = math.min(ScrH() / 720, ScrW() / 1280)
+	UI.Begin((ScrW() - 1280 * s) / 2, 0, s)
+	local k = math.Clamp((RealTime() - toast.at) / TOAST_IN, 0, 1)
+	local y = TOAST_Y - 8 * (1 - k) * (1 - k)
+	alpha = alpha * k
+	local futura = UI.Style() == "skate3" and UI.Art() ~= nil
+	local w
+	if futura then
+		w = UI.FuturaWidth(text, TOAST_H)
+	else
+		surface.SetFont(UI.Font(TOAST_H * 1.1 * s))
+		w = surface.GetTextSize(text) / s
+	end
+	local padX, padY = 14, 6
+	UI.Rounded(6, 640 - w / 2 - padX, y - padY, w + padX * 2, TOAST_H + padY * 2, Color(12, 18, 30, 170 * alpha))
+	if futura then
+		UI.Futura(text, 640, y, TOAST_H, Color(243, 237, 210), alpha, TEXT_ALIGN_CENTER)
+	else
+		local X, Y = UI.P(640, y + TOAST_H / 2)
+		draw.SimpleText(text, UI.Font(TOAST_H * 1.1 * s), X, Y, Color(255, 255, 255, 255 * alpha), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	end
+end
+
 return UI

@@ -589,17 +589,9 @@ end
 
 function Score.MarkerHold() end
 
--- The Skate 3 and minimal looks put the toast over the score, the HL2 look in
--- a small panel above its health row.
-local function MinimalToast(x, y, s)
-	local text, alpha = UI.CurrentToast()
-	if not text then return end
-	Fonts()
-	local r = 9 * s
-	Disc(x + r, y, r, ColorAlpha(DISC, DISC.a * alpha))
-	Arc(x + r, y, r - 3 * s, r, 1, ColorAlpha(RING, RING.a * alpha))
-	Shadowed(text, FONT.trick, x + 2 * r + 8 * s, y, WHITE, alpha, TEXT_ALIGN_LEFT)
-end
+-- The Skate 3 and minimal looks put the toast top centre (cl_ui.lua
+-- UI.DrawToast), clear of the score; the HL2 look in a small panel above its
+-- health row.
 
 local function HL2Toast()
 	local text, alpha = UI.CurrentToast()
@@ -646,14 +638,13 @@ function Score.Draw(pose)
 		local drop = view and not view.meat and Score.Thump(view.now) or 0
 		if drop > 0 then UI.Begin(0, ScrH() - 720 * sc + drop * sc, sc) end
 		if view and not menu and not UI.World() then Skate3.Draw(view) end
-		local text, alpha = UI.CurrentToast()
-		if text then Skate3.Toast(text, alpha) end
+		UI.DrawToast()
 	else
 		local s = ScrH() / 1080
 		local cx, cy = 150 * s, ScrH() - 150 * s
 		if view and not view.meat then cy = cy + Score.Thump(view.now) * ScrH() / 720 end
 		if view and not menu and not UI.World() then Minimal(view, cx, cy, s) end
-		MinimalToast(cx - 34 * s, cy - 56 * s, s)
+		UI.DrawToast()
 	end
 end
 
