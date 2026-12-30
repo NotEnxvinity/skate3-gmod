@@ -16,6 +16,13 @@ surface = {
 	SetDrawColor = function(r, g, b, a) assert(type(r) == "number" and type(a) == "number", "bad colour") end,
 	DrawPoly = function(p)
 		for _, v in ipairs(p) do assert(v.x == v.x and v.y == v.y, "NaN vertex") end
+		-- Garry's Mod only draws polygons wound clockwise on screen (y down).
+		local area = 0
+		for i = 1, #p do
+			local a, b = p[i], p[i % #p + 1]
+			area = area + a.x * b.y - b.x * a.y
+		end
+		assert(area >= -1e-6, "a polygon wound the wrong way (Garry's Mod would not draw it)")
 		polys = polys + 1
 	end,
 	DrawRect = function() rects = rects + 1 end,
@@ -229,6 +236,30 @@ FlickIt.Feed(nil, nil, clock, { state = "Skating", score = { trick = "ID_TRICK_F
 ok(select(2, FlickIt.Shown()) == true, "the FS underflip shuv is the mirrored arrow")
 for i = 1, 40 do clock = clock + 1 / 60; quads = 0; FlickIt.Draw({ state = "Skating" }) end
 ok(quads > 0, "a mirrored arrow still draws")
+
+-- The arrow turns to the side the stick went: art leaning left, flick
+-- ending up-right, so it's drawn mirrored (and not when the flick goes left).
+art.shapes.g_ollie_heelflip = { { tex = "gi8", quad = { { -30, -40, 0, 0 }, { -20, -40, 1, 0 }, { 5, 10, 1, 1 }, { -5, 10, 0, 1 } } } }
+local xs
+S3GM_UI.Quad = function(tex, q) if tex == "gi8" then xs = q[1][1] + q[2][1] + q[3][1] + q[4][1] end end
+for _, flick in ipairs({ { 0.7, 1 }, { -0.7, -1 } }) do
+	FlickIt.Reset()
+	clock = clock + 5
+	FlickIt.Feed(nil, nil, clock, { state = "Skating", score = { trick = "", tricks = 20 } })
+	FlickIt.Feed({ rx = -16000, ry = -32767 }, nil, clock + 0.02, { state = "Skating", score = { trick = "", tricks = 20 } })
+	FlickIt.Feed({ rx = flick[1] * 32767, ry = 0.7 * 32767 }, nil, clock + 0.05, { state = "Skating", score = { trick = "ID_TRICK_FLIP_HEELFLIP", tricks = 21, air = true } })
+	xs = nil
+	for i = 1, 20 do clock = clock + 1 / 60; FlickIt.Draw({ state = "Skating" }) end
+	ok(xs and (xs > 0) == (flick[2] > 0), "the arrow faces the way the stick flicked")
+end
+
+-- Right after a reset the engine's old trick name brings no arrow, and
+-- nothing comes in on foot.
+FlickIt.Reset()
+FlickIt.Feed(nil, nil, clock, { state = "Skating", score = { trick = "ID_TRICK_FLIP_KICKFLIP", tricks = 3 } })
+ok(FlickIt.Shown() == nil, "no arrow for the trick the engine still holds")
+FlickIt.Feed(nil, nil, clock, { state = "BipedWalk", score = { trick = "ID_TRICK_FLIP_HEELFLIP", tricks = 4 } })
+ok(FlickIt.Shown() == nil, "no arrow on foot")
 
 -- Nothing to show: it fades away (no more always-on widget).
 FlickIt.Reset()
