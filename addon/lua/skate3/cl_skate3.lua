@@ -70,10 +70,6 @@ local pose
 -- the simulation's last two steps, see cl_smooth.lua. Everything else (the
 -- menu, sounds, bails, what's sent to other players) reads `pose`, the newest.
 local drawn
--- The skate camera's side (see ViewOf): eased, -1 left .. 1
--- right (0 centred, on foot), and the side it's on. Fresh for each ride.
-local offsetSide, offsetTarget
-local offsetSpeed, offsetPending, offsetPendingFor = 0, nil, 0
 local rails
 local railsRevision -- the collision swap the rails above came from
 local status = {}
@@ -261,8 +257,6 @@ local function Stop()
 	end
 	SetActive(false)
 	pose, drawn = nil, nil
-	offsetSide, offsetTarget = nil, nil
-	offsetSpeed, offsetPending, offsetPendingFor = 0, nil, 0
 	Smooth.Reset()
 	lastTick = nil
 	recent, wasBailing = {}, false
@@ -438,13 +432,6 @@ end)
 -- Camera height presets, in units above (or below) the game's own camera.
 local CAMERA_HEIGHTS = { low = -16, normal = 0, high = 32 }
 local cv_camera = CreateClientConVar("skate3_camera", "low", true, false, "Skate camera height: low, normal or high")
-local cv_offset = CreateClientConVar("skate3_camera_offset", "1", true, false,
-	"How far the skate camera sits off to the side of the skater, like Skate 3 (0 = dead centre behind them, 1 = Skate 3, up to 2)")
-local cv_side = CreateClientConVar("skate3_camera_side", "auto", true, false,
-	"Which side of the skater the camera sits on: auto (the side they face, flips for goofy, fakie and switch), left or right")
--- In units at skate3_camera_offset 1: across, and up. No lift: the height
--- stays what skate3_camera says (with a lift, low felt like normal).
-local OFFSET_SIDE, OFFSET_UP = 13, 0
 
 -- Where the skate camera is: origin, forward, up and field of view.
 local function ViewOf(pose)
@@ -462,77 +449,7 @@ local function ViewOf(pose)
 		up = forward:Cross(up):Cross(forward)
 		up:Normalize()
 	end
-	-- Skate 3's framing: the skater a little off to one side and low in the
-	-- picture, so the rail or ledge ahead isn't behind their body. The camera
-	-- slides sideways and up without turning, so it still looks where the
-	-- game aims it.
-	local scale = cv_offset:GetFloat()
-	if scale ~= 0 and offsetSide then
-		local right = forward:Cross(up)
-		right:Normalize()
-		local want = origin + right * (offsetSide * OFFSET_SIDE * scale) + up * (OFFSET_UP * scale)
-		-- Never into a wall or under a ceiling: stop short of whatever is there.
-		local tr = util.TraceHull({ start = origin, endpos = want, mins = Vector(-4, -4, -4), maxs = Vector(4, 4, 4), mask = MASK_SOLID_BRUSHONLY })
-		origin = tr.Hit and tr.HitPos or want
-	end
 	return origin, forward, up, c.fov
-end
-
--- Which side the camera slides to, eased: -1 left, 1 right. With
--- skate3_camera_side auto it's the side the skater's chest faces, so the
--- view opens up in front of their toes, where most grinds and ledges are. That
--- flips by itself for goofy, fakie and switch, since it reads the body.
-local function UpdateOffset(pose, dt)
-	local mode = cv_side:GetString()
-	local target
-	if mode == "left" then target = -1
-	elseif mode == "right" then target = 1
-	else
-		target = offsetTarget
-		local state = pose and pose.state or ""
-		-- Only while rolling or grinding: a spin or flip in the air would
-		-- swing it back and forth, and on foot it keeps what you rode with.
-		local rolling = state:find("^Physics") and not state:find("Air")
-		local facing = Skater.Facing()
-		if pose and pose.camera and facing and (rolling or not offsetTarget) then
-			local f = V(pose.camera.forward)
-			f.z = 0
-			if f:LengthSqr() > 1e-4 then
-				f:Normalize()
-				-- Clearly sideways only, so riding straight at or away from
-				-- the camera (a turn or a 180) doesn't flicker it.
-				local side = f.x * facing.y - f.y * facing.x -- (f x facing).z: + is left
-				local seen = math.abs(side) > 0.5 and (side > 0 and -1 or 1) or nil
-				if seen and not offsetTarget then
-					target = seen
-				elseif seen and seen ~= offsetTarget then
-					-- The other side has to hold for a moment before the
-					-- camera goes over: a wobble or a quick revert doesn't move it.
-					offsetPendingFor = offsetPending == seen and offsetPendingFor + dt or 0
-					offsetPending = seen
-					if offsetPendingFor > 0.6 then target = seen end
-				else
-					offsetPending, offsetPendingFor = nil, 0
-				end
-			end
-		end
-		target = target or 1
-	end
-	offsetTarget = target
-	-- Standing or walking off the board: centred behind them, as in Skate 3.
-	-- The side is kept for when they're back on.
-	if pose and pose.state and pose.state:find("^Biped") then target = 0 end
-	if not offsetSide then
-		offsetSide = target
-	else
-		-- A soft spring: starts slowly, glides over and settles without a
-		-- bump, about a second and a half side to side.
-		dt = math.min(dt, 0.05)
-		local w = 3.5
-		local accel = w * w * (target - offsetSide) - 2 * w * offsetSpeed
-		offsetSpeed = offsetSpeed + accel * dt
-		offsetSide = offsetSide + offsetSpeed * dt
-	end
 end
 
 hook.Add("Think", "skate3_step", function()
@@ -634,7 +551,6 @@ hook.Add("Think", "skate3_step", function()
 		lastTick, tickAt = pose.tick, now
 	end
 	drawn = Smooth.Drawn(pose, FrameTime())
-	UpdateOffset(drawn or pose, FrameTime())
 	Perf.Time("body", Skater.UpdateModel, drawn)
 	if not skip.net then WatchBail(now, pose) end
 	BailTarget.Update(pose, LocalPlayer(), Score.Meat.Enabled())
