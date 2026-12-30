@@ -95,32 +95,55 @@ fn drop_internal(tris: &mut Vec<[Vec3; 3]>) {
             }
         }
     }
-    // Area of `poly` inside the triangle `u`, on the plane they share.
-    let clipped = |poly: &[Vec3], u: &[Vec3; 3], n: Vec3| -> f32 {
-        let mut poly = poly.to_vec();
-        for k in 0..3 {
-            let (a, b) = (u[k], u[(k + 1) % 3]);
-            let inside = |p: Vec3| (b - a).cross(p - a).dot(n);
-            let mut out = Vec::with_capacity(poly.len() + 1);
-            for m in 0..poly.len() {
-                let (p, q) = (poly[m], poly[(m + 1) % poly.len()]);
-                let (dp, dq) = (inside(p), inside(q));
-                if dp >= 0. {
-                    out.push(p);
-                }
-                if (dp >= 0.) != (dq >= 0.) {
-                    out.push(p + (q - p) * (dp / (dp - dq)));
-                }
-            }
-            poly = out;
-            if poly.len() < 3 {
-                return 0.;
-            }
-        }
-        (1..poly.len() - 1)
+    let area = |poly: &[Vec3]| -> f32 {
+        (1..poly.len().max(1) - 1)
             .map(|m| (poly[m] - poly[0]).cross(poly[m + 1] - poly[0]).length())
             .sum::<f32>()
             * 0.5
+    };
+    // What is left of the convex `poly` outside the triangle `u`, on the
+    // plane they share, as convex pieces added to `left`.
+    let outside = |poly: Vec<Vec3>, u: &[Vec3; 3], n: Vec3, left: &mut Vec<Vec<Vec3>>| {
+        let mut rest = poly.clone();
+        let mut cut = Vec::new();
+        for k in 0..3 {
+            let (a, b) = (u[k], u[(k + 1) % 3]);
+            let along = (b - a).normalize_or_zero();
+            let side = |p: Vec3| along.cross(p - a).dot(n);
+            let (mut within, mut beyond) = (Vec::new(), Vec::new());
+            for m in 0..rest.len() {
+                let (p, q) = (rest[m], rest[(m + 1) % rest.len()]);
+                let (dp, dq) = (side(p), side(q));
+                if dp >= 0. {
+                    within.push(p);
+                } else {
+                    beyond.push(p);
+                }
+                if (dp >= 0.) != (dq >= 0.) {
+                    let x = p + (q - p) * (dp / (dp - dq));
+                    within.push(x);
+                    beyond.push(x);
+                }
+            }
+            if beyond.len() >= 3 {
+                cut.push(beyond);
+            }
+            rest = within;
+            if rest.len() < 3 {
+                // Clear of the triangle altogether: whole again.
+                left.push(poly);
+                return;
+            }
+        }
+        left.extend(cut);
+    };
+    // Whether a leftover is a real gap and not rounding along an edge.
+    let gap = |poly: &[Vec3]| {
+        let longest = (0..poly.len())
+            .flat_map(|i| (0..i).map(move |j| (i, j)))
+            .map(|(i, j)| poly[i].distance(poly[j]))
+            .fold(0., f32::max);
+        area(poly) > 0.25 * longest
     };
     let mut stamp = vec![u32::MAX; tris.len()];
     let mut drop = vec![false; tris.len()];
@@ -134,9 +157,12 @@ fn drop_internal(tris: &mut Vec<[Vec3; 3]>) {
             continue;
         }
         let whole = (t[1] - t[0]).cross(t[2] - t[0]).length() * 0.5;
-        let mut covered = 0.;
+        // Covering faces may lie over each other (blocks that overlap), so
+        // their areas can't be summed: each takes its part out of what the
+        // ones before it left bare.
+        let mut left = vec![t.to_vec()];
         let mut visit = |j: usize| {
-            if j == i || stamp[j] == i as u32 {
+            if left.is_empty() || j == i || stamp[j] == i as u32 {
                 return;
             }
             stamp[j] = i as u32;
@@ -144,7 +170,9 @@ fn drop_internal(tris: &mut Vec<[Vec3; 3]>) {
             if n.dot(normals[i]) > -0.999 || t.iter().any(|v| (*v - u[0]).dot(n).abs() > 0.1) {
                 return;
             }
-            covered += clipped(t, u, n);
+            for poly in std::mem::take(&mut left) {
+                outside(poly, u, n, &mut left);
+            }
         };
         for x in a.0..=b.0 {
             for y in a.1..=b.1 {
@@ -158,7 +186,8 @@ fn drop_internal(tris: &mut Vec<[Vec3; 3]>) {
         for &j in &big {
             visit(j as usize);
         }
-        drop[i] = covered >= whole * 0.995;
+        let bare: f32 = left.iter().map(|p| area(p)).sum();
+        drop[i] = bare <= whole * 0.005 && !left.iter().any(|p| gap(p));
     }
     let mut i = 0;
     tris.retain(|_| {
@@ -371,6 +400,46 @@ mod tests {
             tall_wall,
             "the part of the tall wall above the short block must stay"
         );
+    }
+
+    #[test]
+    fn blocks_that_overlap_under_a_floor_dont_bury_it_twice() {
+        // The landing in gm_infinity_pools: stairs made of blocks that share
+        // space stand on part of the floor. The overlap was counted twice, so
+        // the floor passed for covered and the skater fell out of the map.
+        let floor = box_brush(Vec3::new(0., 0., -16.), Vec3::new(256., 256., 0.));
+        let step = box_brush(Vec3::new(96., 0., 0.), Vec3::new(256., 256., 16.));
+        let step2 = box_brush(Vec3::new(97., 0., 0.), Vec3::new(256., 256., 32.));
+        let step3 = box_brush(Vec3::new(98., 0., 0.), Vec3::new(256., 256., 48.));
+        let out: Vec<[Vec3; 3]> = build(&[], &[floor, step, step2, step3])
+            .triangles
+            .iter()
+            .map(|t| t.map(|v| collision::from_skate(Vec3::from_array(v))))
+            .collect();
+        let over = |x: f32, y: f32| {
+            out.iter().any(|t| {
+                let n = (t[1] - t[0]).cross(t[2] - t[0]);
+                let p = Vec3::new(x, y, 0.);
+                n.z > 0.
+                    && t.iter().all(|v| v.z.abs() < 0.01)
+                    && (0..3).all(|i| (t[(i + 1) % 3] - t[i]).cross(p - t[i]).z >= -0.01)
+            })
+        };
+        for x in [8., 48., 90.] {
+            for y in [8., 128., 248.] {
+                assert!(over(x, y), "no floor at {x} {y}");
+            }
+        }
+        // And one that really is covered, by several blocks, still goes.
+        let a = box_brush(Vec3::new(0., 0., -16.), Vec3::new(64., 64., 0.));
+        let b = box_brush(Vec3::new(0., 0., 0.), Vec3::new(40., 64., 16.));
+        let c = box_brush(Vec3::new(30., 0., 0.), Vec3::new(64., 64., 24.));
+        let inside = build(&[], &[a, b, c])
+            .triangles
+            .iter()
+            .filter(|t| t.iter().all(|v| v[1].abs() < 1e-4))
+            .count();
+        assert_eq!(inside, 0, "a floor wholly under other blocks is buried");
     }
 
     #[test]

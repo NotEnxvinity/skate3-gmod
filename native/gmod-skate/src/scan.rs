@@ -314,3 +314,93 @@ fn scan_map_rails() {
         std::fs::write(dump, t.join("\n")).unwrap();
     }
 }
+
+/// Faces taken out as buried that aren't: spots on them with open air in
+/// front, where a board or body would fall through the map. Thin corners of
+/// stair wedges can show up as a few open spots without being holes.
+#[test]
+#[ignore]
+fn scan_holes() {
+    let Ok(path) = std::env::var("S3GM_SCAN_BSP") else {
+        return;
+    };
+    let data = std::fs::read(path).unwrap();
+    let solids = crate::bsp::parse(&data).unwrap();
+    let tris = world::collect(&solids.triangles, &solids.brushes);
+    let started = std::time::Instant::now();
+    let built = world::finish(&tris, &Default::default());
+    let took = started.elapsed();
+    // The faces that stay keep their order, so the ones missing are found by
+    // walking both lists.
+    let mut kept = built
+        .triangles
+        .iter()
+        .map(|t| t.map(|v| skate_bridge::collision::from_skate(Vec3::from_array(v))))
+        .peekable();
+    let gone: Vec<&[Vec3; 3]> = tris
+        .iter()
+        .filter(|t| {
+            kept.next_if(|k| (0..3).all(|i| k[i].distance(t[i]) < 0.02))
+                .is_none()
+        })
+        .collect();
+    assert!(kept.next().is_none(), "lost track of the faces");
+    // Each brush with the box round it.
+    let boxes: Vec<(Vec3, Vec3, &Vec<[f32; 4]>)> = solids
+        .brushes
+        .iter()
+        .filter_map(|planes| {
+            let points: Vec<Vec3> =
+                skate_bridge::collision::brush_faces(planes).into_iter().flatten().collect();
+            let first = *points.first()?;
+            Some((
+                points.iter().fold(first, |a, b| a.min(*b)),
+                points.iter().fold(first, |a, b| a.max(*b)),
+                planes,
+            ))
+        })
+        .collect();
+    let (mut dropped, mut holes, mut size) = (0, Vec::new(), 0.);
+    for t in gone {
+        dropped += 1;
+        let cross = (t[1] - t[0]).cross(t[2] - t[0]);
+        let n = cross.normalize();
+        let lo = t[0].min(t[1]).min(t[2]) - Vec3::ONE;
+        let hi = t[0].max(t[1]).max(t[2]) + Vec3::ONE;
+        let near: Vec<_> = boxes
+            .iter()
+            .filter(|b| b.0.cmple(hi).all() && b.1.cmpge(lo).all())
+            .collect();
+        let (mut open, mut spots, mut at) = (0, 0, Vec3::ZERO);
+        for i in 0..24 {
+            for j in 0..24 - i {
+                let (u, v) = ((i as f32 + 0.33) / 24., (j as f32 + 0.33) / 24.);
+                let p = t[0] + (t[1] - t[0]) * u + (t[2] - t[0]) * v + n * 0.12;
+                spots += 1;
+                let solid = near.iter().any(|b| {
+                    b.2.iter().all(|q| Vec3::new(q[0], q[1], q[2]).dot(p) <= q[3] + 0.02)
+                });
+                if !solid {
+                    open += 1;
+                    at = p;
+                }
+            }
+        }
+        if open > 0 {
+            let bare = cross.length() * 0.5 * open as f32 / spots as f32;
+            size += bare;
+            holes.push((bare, at, n));
+        }
+    }
+    holes.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let floors = holes.iter().filter(|h| h.2.z > 0.7).count();
+    let walls = holes.iter().filter(|h| h.2.z.abs() < 0.2).count();
+    eprintln!(
+        "{} faces, {dropped} dropped as buried ({took:?}); {} of them open somewhere ({floors} floors, {walls} walls), {size:.0} square units",
+        tris.len(),
+        holes.len()
+    );
+    for (bare, at, n) in holes.iter().take(12) {
+        eprintln!("  {bare:.0} square units open at {:.0} {:.0} {:.0}, facing {n:.1}", at.x, at.y, at.z);
+    }
+}
