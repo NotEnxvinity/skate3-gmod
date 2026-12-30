@@ -1,0 +1,60 @@
+diff --git a/skate/crates/skate-host/src/skate_world.rs b/skate/crates/skate-host/src/skate_world.rs
+index 0b1ed43..25cdfe7 100644
+--- a/skate/crates/skate-host/src/skate_world.rs
++++ b/skate/crates/skate-host/src/skate_world.rs
+@@ -210,6 +210,34 @@ fn retail_collision_world(
+     .map_err(str::to_owned)
+ }
+ 
++/// Whether a corner where these edges meet stands out as a point of its own.
++/// One along a straight ridge, such as a joint in the top of a handrail, or in
++/// a dip doesn't: its edges and faces already cover it, and left on it catches
++/// a truck sliding along the rail. Skate 3 turns those off too: the recovery
++/// for a disabled corner beside one convex edge (82AD3130) is for just such
++/// corners, and a flat surface has none.
++fn sticks_out(edges: &[Vec3]) -> bool {
++    /// How far every edge must fall away from some one direction: a box's
++    /// corner has 0.58, a ridge bent by 29 degrees this.
++    const LEAST: f32 = 0.25;
++    let sum: Vec3 = edges.iter().sum();
++    let mut out = (-sum).normalize_or(Vec3::Y);
++    for step in 0..64 {
++        let Some((least, edge)) = edges
++            .iter()
++            .map(|&edge| (-out.dot(edge), edge))
++            .min_by(|a, b| a.0.total_cmp(&b.0))
++        else {
++            return false;
++        };
++        if least > LEAST {
++            return true;
++        }
++        out = (out - edge * (0.7 / (1. + step as f32 * 0.25))).normalize_or(Vec3::Y);
++    }
++    false
++}
++
+ pub(crate) fn collision_world(
+     map: &SkateMap,
+     material: RetailContactMaterial,
+@@ -295,9 +323,20 @@ pub(crate) fn collision_world(
+         }
+         for (v, faces) in adjacent.iter().enumerate() {
+             let reference = normals[faces[0]];
++            let edges = || {
++                let mut edges = Vec::new();
++                for &o in faces.iter().flat_map(|&i| &vertices[i]) {
++                    let edge = (positions[o] - positions[v]).normalize_or_zero();
++                    if o != v && !edges.contains(&edge) {
++                        edges.push(edge);
++                    }
++                }
++                edges
++            };
+             if faces
+                 .iter()
+                 .all(|&i| (reference.dot(normals[i]) - 1.).abs() <= 0.01)
++                || !sticks_out(&edges())
+             {
+                 for &i in faces {
+                     for corner in 0..3 {

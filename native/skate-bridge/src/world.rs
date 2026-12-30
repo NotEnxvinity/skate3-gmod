@@ -49,6 +49,90 @@ pub fn collect(triangles: &[[Vec3; 3]], brushes: &[Vec<[f32; 4]>]) -> Vec<[Vec3;
     out
 }
 
+/// Corners closer than this are meant to be one. infinity_pools' stair
+/// handrails meet a quarter unit off.
+const JOIN: f32 = 0.3;
+
+/// Models set end to end by hand rarely line up exactly, and the end wall of
+/// the higher one stands over the seam: too low to see, but a board grinding
+/// a handrail at speed trips on it. Corners almost at one spot move together,
+/// so the end walls face each other exactly and `drop_internal` takes them.
+/// No triangle collapses or turns for it.
+fn join_corners(tris: &mut Vec<[Vec3; 3]>) {
+    use std::collections::{HashMap, HashSet};
+    let mut ids = HashMap::<[u32; 3], usize>::new();
+    let mut points = Vec::<Vec3>::new();
+    let corners: Vec<[usize; 3]> = tris
+        .iter()
+        .map(|t| {
+            t.map(|p| {
+                // Adding zero makes -0 and 0 one key.
+                *ids.entry((p + Vec3::ZERO).to_array().map(f32::to_bits))
+                    .or_insert_with(|| {
+                        points.push(p);
+                        points.len() - 1
+                    })
+            })
+        })
+        .collect();
+    let mut sides = HashSet::<(usize, usize)>::new();
+    for c in &corners {
+        for k in 0..3 {
+            sides.insert((c[k], c[(k + 1) % 3]));
+            sides.insert((c[(k + 1) % 3], c[k]));
+        }
+    }
+    let cell = |p: Vec3| (p / JOIN).floor().as_ivec3().to_array();
+    let mut kept = HashMap::<[i32; 3], Vec<usize>>::new();
+    let mut to: Vec<usize> = (0..points.len()).collect();
+    for i in 0..points.len() {
+        let c = cell(points[i]);
+        let mut best: Option<(f32, usize)> = None;
+        for x in -1..=1 {
+            for y in -1..=1 {
+                for z in -1..=1 {
+                    let near = kept.get(&[c[0] + x, c[1] + y, c[2] + z]);
+                    for &j in near.into_iter().flatten() {
+                        let d = points[i].distance(points[j]);
+                        if d <= JOIN && best.is_none_or(|b| d < b.0) && !sides.contains(&(i, j)) {
+                            best = Some((d, j));
+                        }
+                    }
+                }
+            }
+        }
+        match best {
+            Some((_, j)) => to[i] = j,
+            None => kept.entry(c).or_default().push(i),
+        }
+    }
+    // Whatever would collapse or turn a triangle stays where it was. Putting
+    // one corner back can spoil a neighbour, so until nothing changes.
+    let normal = |a: Vec3, b: Vec3, c: Vec3| (b - a).cross(c - a).normalize_or_zero();
+    loop {
+        let mut undone = false;
+        for c in &corners {
+            if c.iter().all(|&i| to[i] == i) {
+                continue;
+            }
+            let [a, b, d] = c.map(|i| points[i]);
+            let moved = c.map(|i| points[to[i]]);
+            if !usable(&moved) || normal(a, b, d).dot(normal(moved[0], moved[1], moved[2])) < 0.98 {
+                for &i in c {
+                    undone |= to[i] != i;
+                    to[i] = i;
+                }
+            }
+        }
+        if !undone {
+            break;
+        }
+    }
+    for (t, c) in tris.iter_mut().zip(&corners) {
+        *t = c.map(|i| points[to[i]]);
+    }
+}
+
 /// Faces that sit exactly against an opposite-facing face are inside the
 /// solid, not on it: where separate brushes or models meet (a pipe built from
 /// wedges, floor tiles side by side) each leaves a wall at the seam. Left in,
@@ -288,6 +372,7 @@ pub struct Extra {
 /// edges as lips.
 pub fn extra(map: &[[[f32; 3]; 3]], extra: &[[Vec3; 3]], fixes: &Fitted) -> Extra {
     let mut tris: Vec<[Vec3; 3]> = extra.iter().copied().filter(usable).collect();
+    join_corners(&mut tris);
     if fixes.edits_triangles() {
         fixes.apply(&mut tris);
         tris.retain(usable);
@@ -675,5 +760,46 @@ mod tests {
             let p = collision::from_skate(Vec3::from_array(*p));
             assert!(p.y.abs() < 0.6 && (p.z - 18.).abs() < 0.1, "{p}");
         }
+    }
+
+    fn faces(planes: &[[f32; 4]]) -> Vec<[Vec3; 3]> {
+        collision::brush_faces(planes)
+            .iter()
+            .flat_map(|f| (1..f.len() - 1).map(|i| [f[0], f[i], f[i + 1]]))
+            .collect()
+    }
+
+    #[test]
+    fn rails_set_end_to_end_have_no_wall_at_the_seam() {
+        // infinity_pools' handrails: the next one sits a quarter unit lower.
+        let mut bars = faces(&box_brush(Vec3::new(0., 0., 36.), Vec3::new(64., 7., 40.)));
+        let next = box_brush(Vec3::new(64., 0., 35.75), Vec3::new(128., 7., 39.75));
+        bars.extend(faces(&next));
+        let extra = extra(&[], &bars, &Fitted::default());
+        for t in &extra.triangles {
+            let p = t.map(|v| collision::from_skate(Vec3::from_array(v)));
+            assert!(
+                !p.iter().all(|v| (v.x - 64.).abs() < 0.1),
+                "a wall at {p:?}"
+            );
+        }
+        assert_eq!(extra.triangles.len(), 20);
+    }
+
+    #[test]
+    fn joining_corners_leaves_thin_things_alone() {
+        let mut sheet = faces(&box_brush(Vec3::ZERO, Vec3::new(64., 64., 0.2)));
+        let before = sheet.clone();
+        join_corners(&mut sheet);
+        assert_eq!(sheet, before);
+        // A step big enough to be meant stays.
+        let mut step = faces(&box_brush(Vec3::ZERO, Vec3::new(64., 64., 8.)));
+        step.extend(faces(&box_brush(
+            Vec3::new(64., 0., 0.),
+            Vec3::new(128., 64., 9.),
+        )));
+        let before = step.clone();
+        join_corners(&mut step);
+        assert_eq!(step, before);
     }
 }
