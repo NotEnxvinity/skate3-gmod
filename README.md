@@ -109,6 +109,32 @@ default, hurts nobody), and `skate3_npc_hits 0` / `skate3_npc_hit_damage` do
 the same for NPCs (10 by default). `skate3_melee 0` takes your own punches and smacks
 off, and `skate3_debug_players 1` shows who is close and how fast you'd crash.
 
+## Uninstall
+
+Run setup again and press **Uninstall...**. It lists exactly what it will
+delete and asks first: only S3GM's own files, never your other addons. Then
+unsubscribe on the Workshop.
+
+By hand: close Garry's Mod first and **never delete the whole `garrysmod`
+folder** (your other addons live in it). Inside it, delete only
+`addons/skate3`, `data/skate3` (the big one), `sound/skate3`,
+`materials/skate3`, `resource/fonts/s3gm_futura*.ttf` and
+`lua/bin/gmcl_skate3_*.dll`. Setup's own cache is `%LOCALAPPDATA%\skate3-gmod`
+on Windows and `~/.cache/skate3-gmod` on Linux. On Linux / SteamOS, with `G`
+set to your garrysmod folder:
+
+```
+rm -rf ~/.cache/skate3-gmod "$G/addons/skate3" "$G/data/skate3" "$G/sound/skate3" "$G/materials/skate3" "$G"/resource/fonts/s3gm_futura*.ttf "$G"/lua/bin/gmcl_skate3_*.dll
+```
+
+## Known conflicts
+
+These addons together leaked memory until the game crashed during testing. If
+you see "CUtlRBTree overflow", try disabling them: First-person body
+("Тело от Первого лица"), Source Shadows, InfMap base, LIDAR and Portal Gun
+(Lua rework). "better'er grab!" and SkateGM (`skategm_*` files) don't work
+alongside S3GM.
+
 ## Try the headless runner
 
 ```sh
