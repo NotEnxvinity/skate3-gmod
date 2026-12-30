@@ -447,7 +447,10 @@ local function Update(pose)
 				flash, seenAt = nil, -math.huge
 			elseif sc.line <= last.line + 0.5 and last.sequence > 0.5 then
 				-- A trick on its own, not part of a line: it scores but never banks.
-				flash = { text = "+" .. Points(last.sequence), value = last.sequence, good = true, at = now }
+				-- What it paid, the landing's own points included.
+				local paid = sc.sequence > 0.5 and sc.sequence or last.sequence
+				if paid ~= lastSeq then lastSeq, scoreAt = paid, now end
+				flash = { text = "+" .. Points(paid), value = paid, good = true, at = now }
 			end
 		end
 	end
@@ -474,7 +477,8 @@ local function Update(pose)
 		lineMult = sc.multiplier
 		seenAt = now
 		shown = sc.line + (sc.active and sc.sequence or 0)
-		if sc.active and sc.sequence > 0 then
+		-- Once it's landed too: that's when the landing's own points join.
+		if sc.sequence > 0 then
 			if sc.sequence ~= lastSeq then scoreAt = now end
 			lastSeq = sc.sequence
 		end
