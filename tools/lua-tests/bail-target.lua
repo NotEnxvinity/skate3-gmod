@@ -26,7 +26,7 @@ function Color(r, g, b, a) return { r = r, g = g, b = b, a = a or 255 } end
 local cvars = {}
 function CreateClientConVar(name, default)
 	cvars[name] = default
-	return { GetInt = function() return tonumber(cvars[name]) end }
+	return { GetInt = function() return tonumber(cvars[name]) end, GetFloat = function() return tonumber(cvars[name]) end }
 end
 local clock = 0
 function RealTime() return clock end
