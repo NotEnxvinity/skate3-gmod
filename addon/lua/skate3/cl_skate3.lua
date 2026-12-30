@@ -649,7 +649,11 @@ hook.Add("PostDrawTranslucentRenderables", "skate3_score", function(_, skybox)
 	Score.DrawWorld(V(pose.pos))
 end)
 
-hook.Add("PostDrawTranslucentRenderables", "skate3_bail_target", function(depth, skybox)
+-- Before the see-through things, while the depth of the world and the bodies
+-- is still whole: the target goes behind the skater, and the Hall of Meat
+-- skeleton (which clears the depth and draws in PostDrawTranslucentRenderables)
+-- stays on top of it.
+hook.Add("PreDrawTranslucentRenderables", "skate3_bail_target", function(depth, skybox)
 	if depth or skybox then return end
 	if not active then
 		BailTarget.Reset()
