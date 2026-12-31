@@ -469,7 +469,7 @@ function Live.Think(now, state)
 	if dirty and Skate3Park and Skate3Park.Pending and Skate3Park.Pending() then every = PARK_SWAP_EVERY end
 	if (not dirty and not brushDirty) or now - lastSwap < every then return end
 	-- Mid-grind, the rail could move under the board: wait for it to end.
-	if state and state:find("^Grind") then
+	if state and (state:find("^Grind") or state == "Nonspecific") then
 		grindingSince = grindingSince or now
 		if now - grindingSince < GRIND_HOLD then return end
 	end

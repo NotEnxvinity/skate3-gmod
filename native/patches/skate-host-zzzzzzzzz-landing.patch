@@ -1,0 +1,66 @@
+Lets skate-host report how each landing went with the score: clean, sketchy
+or neither, the same two flags the scoring already uses to scale the
+sequence it pays out at that landing, plus a landing counter, so the addon's
+HUD can flash Skate 3's CLEAN and SKETCHY tags once per landing. The score
+itself is unchanged. Applied on top of skate-host-zzzzzzzz-spin.patch (it adds
+fields after its own). Same license as the files it changes (Apache-2.0).
+
+diff --git a/skate/crates/skate-host/src/physics/bridge.rs b/skate/crates/skate-host/src/physics/bridge.rs
+index 1097a70..191c057 100644
+--- a/skate/crates/skate-host/src/physics/bridge.rs
++++ b/skate/crates/skate-host/src/physics/bridge.rs
+@@ -56,6 +56,12 @@ pub struct Score {
+     /// Counts tricks the scoring has announced, so the same trick twice in a
+     /// row still reads as two.
+     pub tricks: u32,
++    /// How the latest landing went, as the score saw it when it took the
++    /// sequence: 1 clean, 2 sketchy, 0 neither. Held until the next landing.
++    pub landing: u8,
++    /// Counts the landings that paid a sequence out, so the HUD can flash
++    /// CLEAN or SKETCHY once per landing.
++    pub landings: u32,
+ }
+ pub struct Pose {
+     pub root: Mat4,
+diff --git a/skate/crates/skate-host/src/scoring_runtime.rs b/skate/crates/skate-host/src/scoring_runtime.rs
+index a7591af..80b4317 100644
+--- a/skate/crates/skate-host/src/scoring_runtime.rs
++++ b/skate/crates/skate-host/src/scoring_runtime.rs
+@@ -63,6 +63,8 @@ pub(crate) struct Runtime {
+     jump: u32,
+     takeoff: (bool, bool),
+     tricks: u32,
++    landing: u8,
++    landings: u32,
+     peak: f32,
+     air_factor: f32,
+     air_repetition: f32,
+@@ -105,6 +107,8 @@ impl Runtime {
+             jump: 0,
+             takeoff: (false, false),
+             tricks: 0,
++            landing: 0,
++            landings: 0,
+             peak: 0.,
+             air_factor: 1.,
+             air_repetition: 1.,
+@@ -349,6 +353,8 @@ impl Runtime {
+             takeoff_fakie: self.takeoff.1,
+             takeoff_switch: self.takeoff.0,
+             tricks: self.tricks,
++            landing: self.landing,
++            landings: self.landings,
+         }
+     }
+     pub fn advance(&mut self, f: Frame) -> Result<(), String> {
+@@ -575,6 +581,10 @@ impl Runtime {
+                 if self.sketchy {
+                     factor *= self.data.collector.scalar(0x620);
+                 }
++                // What the HUD shows for this landing: the same flags the
++                // factor above just used, sketchy winning like the game's.
++                self.landing = if self.sketchy { 2 } else if self.clean { 1 } else { 0 };
++                self.landings = self.landings.wrapping_add(1);
+                 self.session.holder.reward_sequence(factor);
+             } else {
+                 self.landing_countdown -= 1;

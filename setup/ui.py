@@ -85,6 +85,98 @@ def logo_pieces(cache):
     return pieces
 
 
+# Skate 3's Trick Analyzer (pause menu, Learn and On Screen Help): a stick
+# well with an arrow for the flick of the trick just done. Two movies: the
+# analyzer's screen (its round backer) and the gesture item it imports (the
+# well with its "RS" bubble, and one exported sprite per trick, g_<name>).
+ANALYZER_BUNDLE = 'data/fe/source/screens/hud2/trickanalyser'
+GESTURE_BUNDLE = 'data/fe/source/controls/gesture_item'
+GESTURE_WELL = 135  # the gesture item's own sprite: its backer and the stick label
+ANALYZER_CENTRE = (640.0, 571.5)  # where the screen puts the gesture item
+HD_ANALYZER = 'ui/screens/hud2/trickanalyser.png'
+HD_GESTURE = 'ui/controls/gesture_item/%s.png'
+
+
+def analyzer_pieces(cache):
+    """{shape name: [(texture dict, rectangle, texture number)]} for the Trick
+    Analyzer, every rectangle around the gesture item's centre (the analyzer's
+    backer moved there too), plus the stick label: (text id, x, y, height, argb)."""
+    from vendor.skate3_ui.scene_graph import AssetCache, SceneFlattener
+    cache = Path(cache)
+    assets = AssetCache(cache)
+
+    def flat(bundle, character):
+        return SceneFlattener(assets, lambda path, owner, c: {'frame': 0}).flatten(bundle, character)
+
+    def corners(prim):
+        """A turned rectangle (the diagonal grind arrows) from its two
+        triangles: the four corners in order, going round the way an
+        unturned one does (clockwise on screen)."""
+        tris = prim['triangles']
+        if len(tris) != 2:
+            return None
+        ring = []
+        for v in tris[0] + tris[1]:
+            point = [round(v['position'][0], 3), round(v['position'][1], 3),
+                     *[min(1.0, max(0.0, round(c, 4))) for c in v['uv']]]
+            if all(point[:2] != r[:2] for r in ring):
+                ring.append(point)
+        if len(ring) != 4:
+            return None
+        area = sum(ring[i][0] * ring[(i + 1) % 4][1] - ring[(i + 1) % 4][0] * ring[i][1] for i in range(4))
+        return ring if area > 0 else ring[::-1]
+
+    def pieces(result, dx=0.0, dy=0.0):
+        found = []
+        for prim in result['primitives']:
+            t = prim.get('texture')
+            rect = quad([v for tri in prim['triangles'] for v in tri]) if t else None
+            if t and rect is None:
+                rect = corners(prim)
+            if rect is None:
+                continue
+            rect = [[round(x + dx, 3), round(y + dy, 3), u, v] for x, y, u, v in rect]
+            number = t['resource_name'].split('\\')[-1].split('.')[0]
+            found.append((t, rect, number))
+        return found
+
+    shapes = {'ta_backer': pieces(flat(ANALYZER_BUNDLE, 0), -ANALYZER_CENTRE[0], -ANALYZER_CENTRE[1])}
+    well = flat(GESTURE_BUNDLE, GESTURE_WELL)
+    shapes['ta_well'] = pieces(well)
+    label = None
+    for text in well['text']:
+        m, b = text['matrix'], text['bounds']
+        label = (text['value'], m[4] + (b[0] + b[2]) / 2, m[5], text['font_height'], text['color_argb'])
+    meta = json.loads((cache / 'metadata' / (GESTURE_BUNDLE + '.apt.json')).read_text(encoding='utf-8'))
+    for export in meta['exports']:
+        if export['name'].startswith('g_'):
+            shapes[export['name'].lower()] = pieces(flat(GESTURE_BUNDLE, export['character_id']))
+    return shapes, label
+
+
+def add_analyzer(ui, add_texture, analyzer, report):
+    """The Trick Analyzer's pieces into ui['shapes'] (ta_backer, ta_well and
+    g_<trick>) and its stick label into ui['analyzer'], from the extracted
+    trickanalyser and gesture_item movies in `analyzer`."""
+    try:
+        shapes, label = analyzer_pieces(analyzer)
+        for shape, found in shapes.items():
+            parts = []
+            for t, rect, number in found:
+                backer = shape == 'ta_backer'
+                name = add_texture(('ta' if backer else 'gi') + number, (Path(analyzer) / t['rgba']).read_bytes(),
+                                   t['width'], t['height'], HD_ANALYZER if backer else HD_GESTURE % number)
+                parts.append({'tex': name, 'quad': rect, 'color': [1, 1, 1, 1]})
+            if parts:
+                ui['shapes'][shape] = parts
+        if label is not None:
+            ui['analyzer'] = {'label': label[0], 'label_x': round(label[1], 2), 'label_y': round(label[2], 2),
+                              'label_h': label[3], 'label_color': label[4]}
+        report(f'Trick Analyzer art ready: {sum(1 for k in shapes if k.startswith("g_"))} trick arrows')
+    except Exception as error:
+        report(f'Trick Analyzer art skipped: {error}')
+
+
 def web_images(game):
     """{name: (rgba bytes, width, height)} for WEB_DISC, read from the disc's
     miscboot.big; empty if it can't be read."""
@@ -102,7 +194,7 @@ def web_images(game):
     return found
 
 
-def build(scoring, marker, out, report=print, logo=None, web=None):
+def build(scoring, marker, out, report=print, logo=None, web=None, analyzer=None):
     """scoring: prepare_hud's output folder; marker: extract_session_marker's;
     logo: the extracted homscoring folder (optional, the Hall of Meat logo)."""
     scoring, marker, out = Path(scoring), Path(marker), Path(out)
@@ -196,6 +288,10 @@ def build(scoring, marker, out, report=print, logo=None, web=None):
         except Exception as error:
             report(f'Hall of Meat logo skipped: {error}')
 
+    # The Trick Analyzer (the flick-it widget), if it could be read.
+    if analyzer is not None:
+        add_analyzer(ui, add_texture, analyzer, report)
+
     # The web-style selector and chevrons (the settings and games lists), if read.
     for name, (raw, width, height) in (web or {}).items():
         add_texture(name, raw, width, height)
@@ -223,12 +319,20 @@ def export(engine, game, out, collections, report):
             logo = tmp / 'logo'
         except Exception as error:
             report(f'Hall of Meat logo skipped: {error}')
+        analyzer = None
+        try:
+            from vendor.skate3_ui.project import extract_project
+            extract_project(Path(game).resolve(), tmp / 'analyzer', include_dynamic=True,
+                            prefixes=(ANALYZER_BUNDLE, GESTURE_BUNDLE), update=True)
+            analyzer = tmp / 'analyzer'
+        except Exception as error:
+            report(f'Trick Analyzer skipped: {error}')
         web = None
         try:
             web = web_images(Path(game).resolve())
         except Exception as error:
             report(f'The menu selector art was skipped: {error}')
-        return build(tmp / 'scoring', tmp / 'marker', out, report, logo, web)
+        return build(tmp / 'scoring', tmp / 'marker', out, report, logo, web, analyzer)
 
 
 def install_hd(source, out, report):

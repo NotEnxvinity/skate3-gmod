@@ -184,6 +184,23 @@ local function Report(expect, tries)
 	if notes[expect] then Say(notes[expect]) end
 end
 
+-- The same for the rail just drawn: the module moves it onto the bar or the
+-- edge it was meant for, or says it's nowhere near one.
+local function ReportRail(line, tries)
+	if not (skate3 and skate3.SurfaceNotes) then return end
+	local n
+	for i, r in ipairs(rails) do if r == line then n = i end end
+	if not n then return end
+	local start = ("rail %d at (%.0f %.0f %.0f): "):format(n, line[1].x, line[1].y, line[1].z)
+	for _, note in ipairs(skate3.SurfaceNotes()) do
+		if note:sub(1, #start) == start then
+			Say("Rail " .. n .. " is " .. note:sub(#start + 1) .. ".")
+			return
+		end
+	end
+	if tries < 20 then timer.Simple(0.5, function() ReportRail(line, tries + 1) end) end
+end
+
 local function Changed(report)
 	Save()
 	Surf.Push()
@@ -270,11 +287,13 @@ end
 -- aimed spot.
 function Surf.Secondary(pos, model)
 	if #pending >= 2 then
-		rails[#rails + 1] = pending
+		local line = pending
+		rails[#rails + 1] = line
 		history[#history + 1] = "rail"
 		pending = {}
 		Changed(false)
 		Say("Rail added.")
+		ReportRail(line, 0)
 		return
 	elseif #pending == 1 then
 		pending = {}

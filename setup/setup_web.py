@@ -63,8 +63,8 @@ button.go:hover:not(:disabled){background:var(--accent2);border-color:var(--acce
 .note b{display:block;font-size:19px;margin-bottom:4px}
 .note.ok b{color:var(--ok)}.note.bad b{color:var(--bad)}.note.warn b{color:#f0c14b}
 .note button{display:block;margin-top:14px}
-#modal{position:fixed;inset:0;background:rgba(0,0,0,.66);display:none;place-items:center;padding:16px;z-index:9}
-#modal.open{display:grid}
+#modal,.modal{position:fixed;inset:0;background:rgba(0,0,0,.66);display:none;place-items:center;padding:16px;z-index:9}
+#modal.open,.modal.open{display:grid}
 .dlg{width:min(680px,100%);max-height:calc(100vh - 32px);display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 20px 60px rgba(0,0,0,.6)}
 .dlg h2{margin:0;padding:16px 18px 6px;font-size:22px}
 .dlg .path{display:flex;gap:8px;padding:6px 18px 10px}
@@ -91,7 +91,7 @@ button.go:hover:not(:disabled){background:var(--accent2);border-color:var(--acce
 <label class="check"><input type="checkbox" id="engine" checked><span class="box"></span>
 <span>Skate 3's own sound engine (beta): also prepare its sounds from your disc.<small>Needs a few GB of free space and a few more minutes.</small></span></label>
 
-<div class="act"><button class="go" id="go" type="button">Install</button></div>
+<div class="act"><button class="go" id="go" type="button">Install</button><button id="un" type="button" style="margin-left:auto">Uninstall...</button></div>
 <pre id="log" aria-live="polite"></pre>
 <div class="bar" id="bar"><i></i></div>
 <div id="result"></div>
@@ -102,6 +102,13 @@ button.go:hover:not(:disabled){background:var(--accent2);border-color:var(--acce
 <div class="path"><button id="mup" type="button">Up</button><input type="text" id="mpath" spellcheck="false"><button id="mgo" type="button">Go</button></div>
 <div class="list" id="mlist"></div>
 <div class="foot"><button id="mcancel" type="button">Cancel</button><button class="go" id="mok" type="button" style="font-size:16px;padding:10px 22px">Use this</button></div>
+</div></div>
+
+<div id="cmodal" class="modal"><div class="dlg" role="dialog" aria-modal="true">
+<h2>Uninstall S3GM</h2>
+<div id="ctext" style="padding:6px 18px 0;white-space:pre-wrap;overflow:auto"></div>
+<label class="check" id="ccheck" style="margin:16px 18px 0"><input type="checkbox" id="ccache"><span class="box"></span><span id="ccachetext"></span></label>
+<div class="foot"><button id="ccancel" type="button">Cancel</button><button class="go" id="cok" type="button" style="font-size:16px;padding:10px 22px">Uninstall</button></div>
 </div></div>
 
 <script>
@@ -115,7 +122,7 @@ function setLogLines(lines){const log=$('log');const stick=log.scrollTop+log.cli
 function note(kind,title,text,extra){const r=$('result');r.innerHTML='';const n=document.createElement('div');n.className='note '+kind;
   const b=document.createElement('b');b.textContent=title;n.appendChild(b);n.appendChild(document.createTextNode(text||''));
   if(extra){const x=document.createElement('button');x.textContent=extra.label;x.onclick=extra.fn;n.appendChild(x)}r.appendChild(n);n.scrollIntoView({block:'nearest'})}
-function setRunning(on){running=on;$('go').disabled=on;$('bar').className='bar'+(on?' run':'')}
+function setRunning(on){running=on;$('go').disabled=on;$('un').disabled=on;$('bar').className='bar'+(on?' run':'')}
 async function poll(){
   try{const s=await call('status?since='+seen);setLogLines(s.lines);seen=s.n;
     if(s.state==='running'&&!running)setRunning(true);
@@ -123,15 +130,34 @@ async function poll(){
       $('bar').className='bar '+(s.state==='done'?'done':'fail');
       const close={label:'Close setup',fn:()=>{call('quit',{});document.title='You can close this tab.';document.body.innerHTML='<main><h1>S3<span style="color:#4aa3ff">GM</span></h1><p class="intro">Setup has closed. You can close this tab.</p></main>'}};
       if(s.state==='error')note('bad','Setup stopped',s.message,null);
+      else if(s.kind==='uninstall')note(s.problems&&s.problems.length?'warn':'ok',s.problems&&s.problems.length?'Partly uninstalled':'S3GM is uninstalled',s.message,close);
       else if(s.problems&&s.problems.length)note('warn','Installed, but not everything worked',s.problems.join('\n\n')+'\n\n'+s.message,close);
       else note('ok','All set!',s.message,close);
-      $('go').disabled=false}
+      $('go').disabled=false;$('un').disabled=false}
   }catch(e){}
   setTimeout(poll,600)}
 $('go').onclick=async()=>{finished=false;$('result').innerHTML='';
   const r=await call('install',{gmod:$('gmod').value,disc:$('disc').value,engine:$('engine').checked});
   if(r.error){note('bad','Check this first',r.error);return}
   $('gmod').value=r.gmod;setRunning(true)};
+// Uninstall: lists exactly what goes, and asks first
+let ugmod='';
+$('un').onclick=async()=>{$('result').innerHTML='';
+  const r=await call('uninstall-list?gmod='+encodeURIComponent($('gmod').value));
+  if(r.error){note('bad','Check this first',r.error);return}
+  $('gmod').value=r.gmod;ugmod=r.gmod;
+  if(!r.items.length&&!r.cache){note('ok','Nothing to remove',"S3GM isn't installed in "+r.gmod+'.');return}
+  $('ctext').textContent=r.items.length?('This deletes S3GM from '+r.gmod+':\n\n'+r.items.map(i=>'   '+i).join('\n')+
+    "\n\nThat's the addon, the skate module, what setup converted from your disc, and your S3GM settings and Surface tool map flags. Nothing else in Garry's Mod is touched. Close Garry's Mod first.")
+    :("Nothing of S3GM's is left in "+r.gmod+'.');
+  $('ccache').checked=false;$('ccheck').style.display=r.cache?'':'none';
+  $('ccachetext').textContent=r.cache?("Also delete setup's own downloads (Python, the engine's converters, vgmstream) in "+r.cache+'. Installing again downloads them again.'):'';
+  $('cmodal').classList.add('open');$('ccancel').focus()};
+$('ccancel').onclick=()=>$('cmodal').classList.remove('open');
+$('cok').onclick=async()=>{$('cmodal').classList.remove('open');$('result').innerHTML='';
+  const r=await call('uninstall',{gmod:ugmod,cache:$('ccache').checked});
+  if(r.error){note('bad','Check this first',r.error);return}
+  finished=false;setRunning(true)};
 // the Browse dialog
 let mode='',cur='',picked='';
 async function ls(path){const r=await call('ls?mode='+mode+'&path='+encodeURIComponent(path||''));cur=r.path;picked='';$('mpath').value=r.path;
@@ -152,7 +178,7 @@ $('mcancel').onclick=()=>$('modal').classList.remove('open');
 $('mok').onclick=async()=>{let v=(mode==='dir'?(picked||cur):($('mpath').value||picked));
   if(mode==='dir'){const r=await call('gmod?path='+encodeURIComponent(v));$('gmod').value=r.path}else{$('disc').value=v}
   $('modal').classList.remove('open')};
-document.addEventListener('keydown',e=>{if(e.key==='Escape')$('modal').classList.remove('open')});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){$('modal').classList.remove('open');$('cmodal').classList.remove('open')}});
 (async()=>{const i=await call('init');$('ver').textContent=i.version;document.title='S3GM '+i.version+' setup';
   $('gmod').value=i.gmod;$('disc').value=i.disc;$('engine').checked=i.engine;
   if(!i.gmod)setLogLines([{text:"Garry's Mod wasn't found automatically. Press Browse next to it to pick its garrysmod folder."}]);
@@ -202,6 +228,7 @@ class State:
         self.lock = threading.Lock()
         self.lines = []
         self.state = 'idle'      # idle, running, done, error
+        self.kind = 'install'    # what is running or ran: install or uninstall
         self.problems = []
         self.message = ''
         self.last_seen = time.time()
@@ -244,7 +271,9 @@ def open_browser(url):
 
 def serve(gmod, game, hooks, show=True):
     """Runs the setup page until it is closed. `hooks` is skate3_setup's own
-    pieces: version, garrysmod_in, install, workshop_copy, workshop_note.
+    pieces: version, garrysmod_in, install, workshop_copy, workshop_note,
+    and for Uninstall installed_files, helper_cache, uninstall,
+    uninstall_note, remove_cache_later.
     Returns the address (used by the tests, which pass show=False and stop it
     through the returned state)."""
     state = State()
@@ -265,6 +294,7 @@ def serve(gmod, game, hooks, show=True):
         wants_engine = bool(body.get('engine'))
         with state.lock:
             state.state = 'running'
+            state.kind = 'install'
             state.problems = []
             state.message = ''
 
@@ -287,6 +317,49 @@ def serve(gmod, game, hooks, show=True):
                     state.state = 'error'
         threading.Thread(target=work, daemon=True).start()
         return {'ok': True, 'gmod': str(folder)}
+
+    def uninstall_list(raw):
+        raw = (raw or '').strip().strip('"')
+        folder = hooks['garrysmod_in'](raw) if raw else None
+        if folder is None:
+            return {'error': "There's no Garry's Mod in that folder. Press Browse and pick the garrysmod folder S3GM is installed in."}
+        cache = hooks['helper_cache']()
+        return {'gmod': str(folder), 'cache': str(cache) if cache.is_dir() else '',
+                'items': [str(p.relative_to(folder)).replace('\\', '/') for p in hooks['installed_files'](folder)]}
+
+    def start_uninstall(body):
+        if state.state == 'running':
+            return {'error': 'Setup is already running.'}
+        listed = uninstall_list(body.get('gmod'))
+        if 'error' in listed:
+            return listed
+        folder = Path(listed['gmod'])
+        drop_cache = bool(body.get('cache')) and bool(listed['cache'])
+        if drop_cache:
+            # Deleted once setup closes: the Python running it lives there.
+            hooks['remove_cache_later']()
+        with state.lock:
+            state.state = 'running'
+            state.kind = 'uninstall'
+            state.problems = []
+            state.message = ''
+
+        def work():
+            try:
+                problems = hooks['uninstall'](folder, state.log)
+                with state.lock:
+                    state.problems = list(problems or [])
+                    state.message = hooks['uninstall_note'](folder, problems, drop_cache)
+                    state.state = 'done'
+            except Exception as error:
+                import traceback
+                traceback.print_exc()
+                state.log('ERROR: ' + str(error), err=True)
+                with state.lock:
+                    state.message = str(error)
+                    state.state = 'error'
+        threading.Thread(target=work, daemon=True).start()
+        return {'ok': True}
 
     class Handler(http.server.BaseHTTPRequestHandler):
         server_version = 'S3GMSetup'
@@ -339,11 +412,15 @@ def serve(gmod, game, hooks, show=True):
                 return self.reply(200, {'path': str(found or q('path'))})
             if call == 'install' and method == 'POST':
                 return self.reply(200, start_install(body))
+            if call == 'uninstall-list':
+                return self.reply(200, uninstall_list(q('gmod')))
+            if call == 'uninstall' and method == 'POST':
+                return self.reply(200, start_uninstall(body))
             if call == 'status':
                 since = int(q('since', '0') or 0)
                 with state.lock:
                     lines = state.lines[since:]
-                    return self.reply(200, {'lines': lines, 'n': since + len(lines), 'state': state.state,
+                    return self.reply(200, {'lines': lines, 'n': since + len(lines), 'state': state.state, 'kind': state.kind,
                                             'problems': state.problems, 'message': state.message})
             if call == 'quit' and method == 'POST':
                 state.quit.set()

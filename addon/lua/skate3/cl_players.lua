@@ -1,6 +1,11 @@
--- Other players: skaters crash into each other, and on foot you can attack
--- (B or R1; F or Ctrl on a keyboard): with the board in a hand it's a smack
--- with the board, without one it's punches, one hand then the other.
+-- Other players: skaters crash into each other, and on foot you can attack:
+-- with the board in a hand it's a smack with the board, without one it's
+-- punches, one hand then the other.
+--
+-- Like Skate 3, holding R1 (Ctrl on a keyboard) on foot punches by itself
+-- whenever someone you can hit is in front of you, a player or an NPC, and
+-- keeps punching while you hold it and they stay there. With nobody there it
+-- does nothing. A tap of B (F) still throws one swing at the air.
 --
 -- Every skater's simulation runs on their own computer, so nobody else's
 -- skater is in it: two skaters ride straight through each other. Each game
@@ -24,7 +29,7 @@
 -- skate3_player_collision_speed, skate3_player_hits, skate3_hit_damage.
 
 local cv_melee = CreateClientConVar("skate3_melee", "1", true, false,
-	"Punch (or, with the board in hand, smack with it) at other players on foot: B or R1 (F or Ctrl on a keyboard)")
+	"On foot, hold R1 (Ctrl) to punch whoever is in front of you, players or NPCs (with the board in hand, smack them with it); B (F) throws one swing")
 local cv_debug = CreateClientConVar("skate3_debug_players", "0", false, false,
 	"Show how close other players are and how fast you'd crash into them")
 
@@ -156,7 +161,21 @@ return function(Skater, Others, Score)
 	end
 
 	-- Who a punch or swing from here reaches.
-	local function Targets(def, pose)
+	-- An NPC or nextbot that can be punched: alive, not a turret or the like
+	-- stuck in a wall, and wide ones (an antlion guard) reached at their edge.
+	local function Npc(ent)
+		if not IsValid(ent) or ent:IsPlayer() or ent:IsDormant() then return nil end
+		if not (ent:IsNPC() or ent:IsNextBot()) then return nil end
+		if ent:GetNoDraw() or ent:GetMoveType() == MOVETYPE_NONE and ent:GetClass():find("turret") then return nil end
+		local mins, maxs = ent:OBBMins(), ent:OBBMaxs()
+		local width = math.max(maxs.x - mins.x, maxs.y - mins.y) * 0.5
+		return ent:GetPos(), math.max(width - 16, 0)
+	end
+
+	-- Who a punch or swing from here reaches: players, then NPCs (with
+	-- skate3_npc_hits on).
+	local function Targets(def, pose, reachScale)
+		local reach = def.reach * (reachScale or 1)
 		local me = V(pose.pos)
 		-- The way the body drawn faces; the skater's root heading isn't it on foot.
 		local facing = Skater.Facing()
@@ -167,16 +186,25 @@ return function(Skater, Others, Score)
 			facing:Normalize()
 		end
 		local found = {}
-		for _, ply in ipairs(player.GetAll()) do
-			local pos = Other(ply)
-			if pos then
-				local away = pos - me
-				local up = away.z
-				away.z = 0
-				local dist = away:Length()
-				if dist <= def.reach and math.abs(up) < HIT_HEIGHT and (dist < 8 or away:Dot(facing) / dist >= def.cone) then
-					found[#found + 1] = { ply = ply, dist = dist }
-				end
+		local function Try(ent, pos, extra)
+			local away = pos - me
+			local up = away.z
+			away.z = 0
+			local dist = away:Length()
+			if dist - extra <= reach and math.abs(up) < HIT_HEIGHT and (dist < 8 + extra or away:Dot(facing) / dist >= def.cone) then
+				found[#found + 1] = { ply = ent, dist = dist - extra }
+			end
+		end
+		if Server("skate3_player_hits", 1) ~= 0 then
+			for _, ply in ipairs(player.GetAll()) do
+				local pos = Other(ply)
+				if pos then Try(ply, pos, 0) end
+			end
+		end
+		if Server("skate3_npc_hits", 1) ~= 0 then
+			for _, ent in ipairs(ents.FindInSphere(me, reach + 200)) do
+				local pos, extra = Npc(ent)
+				if pos then Try(ent, pos, extra) end
 			end
 		end
 		table.sort(found, function(a, b) return a.dist < b.dist end)
@@ -191,7 +219,7 @@ return function(Skater, Others, Score)
 			net.WriteEntity(t.ply)
 			net.WriteFloat(0)
 			net.SendToServer()
-			Say("Hit " .. t.ply:Nick())
+			if t.ply:IsPlayer() then Say("Hit " .. t.ply:Nick()) end
 		end
 	end
 
@@ -209,12 +237,21 @@ return function(Skater, Others, Score)
 			if t >= def.total then strike = nil end
 			return
 		end
-		if now < nextStrike or not cv_melee:GetBool() or Server("skate3_player_hits", 1) == 0 then return end
+		if now < nextStrike or not cv_melee:GetBool() then return end
+		if Server("skate3_player_hits", 1) == 0 and Server("skate3_npc_hits", 1) == 0 then return end
 		-- Not with the context menu's button down, and only standing on the ground.
 		if bit.band(buttons, PAD_L1) ~= 0 then return end
 		local state = pose.state
 		if not Biped(state) or state:find("Air") then return end
-		if bit.band(pressed, bit.bor(PAD_B, PAD_R1)) == 0 then return end
+		-- B: one swing, whoever's there. R1 held: a punch (or smack) each time
+		-- somebody is in front and in reach, nothing while nobody is. The
+		-- reach to start one is a bit shorter than the hit's, so a target
+		-- walking off in the moment before the fist lands is still caught.
+		if bit.band(pressed, PAD_B) == 0 then
+			if bit.band(buttons, PAD_R1) == 0 then return end
+			local kind = Anim.Carrying() and 1 or 0
+			if #Targets(HITS[kind], pose, 0.85) == 0 then return end
+		end
 		-- With the board in a hand it's a smack with the board; without one,
 		-- punches with both hands, one then the other.
 		local kind = Anim.Carrying() and 1 or 0

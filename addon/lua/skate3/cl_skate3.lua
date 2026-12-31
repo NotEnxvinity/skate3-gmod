@@ -6,6 +6,8 @@ local Skater = include("skate3/cl_skater.lua")
 local Sounds = include("skate3/cl_sounds.lua")
 local Score = include("skate3/cl_score.lua")
 local Gestures = include("skate3/cl_gestures.lua")
+local FlickIt = include("skate3/cl_flickit.lua")
+local BailTarget = include("skate3/cl_bail_target.lua")
 local Menu = include("skate3/cl_contextmenu.lua")
 -- Hall of Meat's X-ray skeleton is posed like the body the skater shows.
 Score.Meat.Body = Skater.BodyEntity
@@ -33,7 +35,7 @@ local MODULE = (jit.os == "Windows" and "gmcl_skate3_win64.dll" or jit.os == "OS
 local cv_path = CreateClientConVar("skate3_data_path", "", true, false, "Converted Skate 3 data folder (blank: garrysmod/data/skate3/assets)")
 local cv_rails = CreateClientConVar("skate3_debug_rails", "0", false, false, "Draw the grind rails found in this map")
 -- What this install calls itself; the update checker compares it with GitHub's latest release.
-S3GM_BUILD = "v2.5.0"
+S3GM_BUILD = "v2.6.0"
 print("[skate3] lua build: " .. S3GM_BUILD)
 local cv_hud = CreateClientConVar("skate3_hud", "0", true, false, "Show the skate status line")
 local cv_input = CreateClientConVar("skate3_debug_input", "0", false, false, "Show the controller input the skate module receives")
@@ -218,7 +220,8 @@ local function WatchBail(now, p)
 	wasBailing = bailing
 	-- Off the board by any road (a knock off that never counts as a bail).
 	local state = p.state or ""
-	if lastState:find("^Physics") and not state:find("^Physics") and not state:find("^Grind") then
+	if lastState ~= "" and state:find("^Biped") and not lastState:find("^Biped") and not lastState:find("^Wipeout")
+		and not lastState:find("^Teleport") and not lastState:find("^OffBoard") then
 		local at = V(p.pos)
 		print(("[skate3] off the board: %s -> %s%s | at %.0f %.0f %.0f, %.1f m/s"):format(
 			lastState, state, (p.bail and p.bail ~= "") and (" (last bail reason: " .. p.bail .. ")") or "", at.x, at.y, at.z, p.speed or 0))
@@ -531,6 +534,9 @@ hook.Add("Think", "skate3_step", function()
 	-- takes L1 from it, so mach 1 works as ever). It says when it took the
 	-- skater to their marker, which restarts the ride.
 	local input = skate3.GetInput and skate3.GetInput()
+	-- The flick-it widget: the trick stick as the simulation got it, and the
+	-- trick the engine called from it.
+	FlickIt.Feed(input, analog, now, pose)
 	if Menu.Update(now, pose, bit.bor(input and input.buttons or 0, Keyboard.buttons)) then return end
 	if not skip.pose or not pose then pose = Perf.Time("get pose", skate3.GetPose) or pose end
 	if pose and staleTick and pose.tick == staleTick and RealTime() < staleUntil then pose = nil end
@@ -548,6 +554,7 @@ hook.Add("Think", "skate3_step", function()
 	drawn = Smooth.Drawn(pose, FrameTime())
 	Perf.Time("body", Skater.UpdateModel, drawn)
 	if not skip.net then WatchBail(now, pose) end
+	BailTarget.Update(pose, LocalPlayer(), Score.Meat.Enabled())
 	if skip.sounds then Sounds.Stop() else Perf.Time("sounds", Sounds.Update, LocalPlayer(), pose, Skater.BoardPos(pose)) end
 	if pose and now >= nextSend and not skip.net then
 		Perf.Begin("net send")
@@ -642,6 +649,19 @@ hook.Add("PostDrawTranslucentRenderables", "skate3_score", function(_, skybox)
 	Score.DrawWorld(V(pose.pos))
 end)
 
+-- Before the see-through things, while the depth of the world and the bodies
+-- is still whole: the target goes behind the skater, and the Hall of Meat
+-- skeleton (which clears the depth and draws in PostDrawTranslucentRenderables)
+-- stays on top of it.
+hook.Add("PreDrawTranslucentRenderables", "skate3_bail_target", function(depth, skybox)
+	if depth or skybox then return end
+	if not active then
+		BailTarget.Reset()
+		return
+	end
+	BailTarget.Draw()
+end)
+
 hook.Add("PostDrawTranslucentRenderables", "skate3_rails", function(_, skybox)
 	if skybox or not cv_rails:GetBool() or not rails then return end
 	local eye = EyePos()
@@ -661,6 +681,7 @@ end)
 hook.Add("HUDPaint", "skate3_score", function()
 	if active and pose and not Skater.Skip.score then
 		Score.Draw(pose)
+		FlickIt.Draw(pose, Score.Thump(RealTime()))
 		Menu.Draw(pose)
 	end
 end)

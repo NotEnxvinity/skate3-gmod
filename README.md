@@ -30,11 +30,11 @@ The Skate 3 host is a git dependency on
    on the Steam Workshop. That's the Lua
    addon; the Workshop can't carry the native skate engine, so that comes from
    the setup app (the way [G64](https://github.com/ckosmic/g64) does it).
-2. Download the **S3GM-vX.Y.Z.zip** for your computer (Windows/Linux, or the
-   Mac one) from the [latest release](https://github.com/NotEnxvinity/skate3-gmod/releases/latest)
+2. Download the **S3GM-vX.Y.Z.zip** (Windows and Linux) from the
+   [latest release](https://github.com/NotEnxvinity/skate3-gmod/releases/latest)
    and extract it. You get one folder, `S3GM-setup`.
-3. In it, run the setup for your computer: `S3GM-setup-Windows.bat`,
-   `S3GM-setup-Linux.sh` or `S3GM-setup-Mac.command`, and pick your Skate 3
+3. In it, run the setup for your computer, `S3GM-setup-Windows.bat` or
+   `S3GM-setup-Linux.sh`, and pick your Skate 3
    (Xbox 360) disc image (`.iso`), or `default.xex` in an extracted copy. It
    finds Garry's Mod, installs the skate module into `garrysmod/lua/bin`,
    converts what the mod needs from your disc into `garrysmod/data/skate3`,
@@ -80,7 +80,7 @@ goofy), camera height, sounds and volume, and the score widget. The same as
 console variables: `skate3_stance regular` or `goofy`, `skate3_camera low`,
 `normal` or `high` (`skate3_camera_cycle` steps through them, handy on a bind),
 `skate3_sounds hl2`, `disc` (Skate 3's own sounds, which setup installs) or `off`, `skate3_bail_sounds disc` or `hl2` (bails with the disc sounds), `skate3_bone_sounds auto`, `disc`, `hl2` or `off` (the cracks of a fracture or a break), `skate3_multiplier_sounds 0` (the chime when the score multiplier goes up), `skate3_volume` from 0 to 1, `skate3_score_hud 0`
-hides the trick score, and `skate3_score_style minimal`, `world` (floating beside the skater) or `hl2` picks its look. For debugging, `skate3_debug_rails 1` draws the grind rails found in the
+hides the trick score, `skate3_ui_flickit 0` hides the flick-it stick (bottom right), and `skate3_score_style minimal`, `world` (floating beside the skater) or `hl2` picks its look. For debugging, `skate3_debug_rails 1` draws the grind rails found in the
 map, `skate3_debug_input 1` shows the controller input, `skate3_debug_sounds 1` prints each bail hit, bone break and multiplier chime, `skate3_sound_scan menu` plays a bank's sounds one by one (and `skate3_menu_names mult` lists the interface sounds by name), `skate3_data_path` points at converted data somewhere else, and the
 server's `skate3_enabled 0` turns the mode off.
 
@@ -95,17 +95,45 @@ Other players are solid. Every skater's simulation runs on their own computer,
 so each game checks its skater against the others and bails it when it runs
 into someone hard enough (a head-on meeting at pushing speed does it; side by
 side, or a slow catch-up, doesn't). A walking player can't be bailed: the
-skater who hits them bails, and the server shoves them. On foot, B (F on a
-keyboard) or R1 (Ctrl) attacks: with the board in your hand you smack with it
-(longer reach, can catch a few people), without it you punch, one hand then
-the other. Anyone hit on a board comes off it, anyone walking is shoved. The server decides:
+skater who hits them bails, and the server shoves them. On foot, hold R1 (Ctrl
+on a keyboard) like in Skate 3 and you keep attacking whoever is in front of
+you, players or NPCs; B (F) throws one swing. With the board in your hand you
+smack with it (longer reach, can catch up to three people), without it you
+punch, one hand then the other. Anyone hit on a board comes off it, anyone walking is shoved. The server decides:
 `skate3_player_collision 0` turns crashes off, `skate3_player_collision_speed`
 is the closing speed in metres a second that crashes (4), `skate3_player_hits 0`
 turns punches and swings off (as does a server that keeps players from hurting
 each other, such as Sandbox's `sbox_playershurtplayers 0`), and
 `skate3_hit_damage` is the health a punch takes (a swing takes twice; 0, the
-default, hurts nobody). `skate3_melee 0` takes your own punches and smacks
+default, hurts nobody), and `skate3_npc_hits 0` / `skate3_npc_hit_damage` do
+the same for NPCs (10 by default). `skate3_melee 0` takes your own punches and smacks
 off, and `skate3_debug_players 1` shows who is close and how fast you'd crash.
+
+## Uninstall
+
+Run setup again and press **Uninstall...**. It lists exactly what it will
+delete and asks first: only S3GM's own files, never your other addons. Then
+unsubscribe on the Workshop.
+
+By hand: close Garry's Mod first and **never delete the whole `garrysmod`
+folder** (your other addons live in it). Inside it, delete only
+`addons/skate3`, `data/skate3` (the big one), `sound/skate3`,
+`materials/skate3`, `resource/fonts/s3gm_futura*.ttf` and
+`lua/bin/gmcl_skate3_*.dll`. Setup's own cache is `%LOCALAPPDATA%\skate3-gmod`
+on Windows and `~/.cache/skate3-gmod` on Linux. On Linux / SteamOS, with `G`
+set to your garrysmod folder:
+
+```
+rm -rf ~/.cache/skate3-gmod "$G/addons/skate3" "$G/data/skate3" "$G/sound/skate3" "$G/materials/skate3" "$G"/resource/fonts/s3gm_futura*.ttf "$G"/lua/bin/gmcl_skate3_*.dll
+```
+
+## Known conflicts
+
+These addons together leaked memory until the game crashed during testing. If
+you see "CUtlRBTree overflow", try disabling them: First-person body
+("Тело от Первого лица"), Source Shadows, InfMap base, LIDAR and Portal Gun
+(Lua rework). "better'er grab!" and SkateGM (`skategm_*` files) don't work
+alongside S3GM.
 
 ## Try the headless runner
 

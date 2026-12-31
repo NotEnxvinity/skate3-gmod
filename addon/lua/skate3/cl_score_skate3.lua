@@ -3,8 +3,8 @@
 -- above, all from the game's trickdisplay2 movie (art made from the player's
 -- disc by setup). Laid out where the movie puts them, bottom left of a
 -- 1280x720 canvas. The movie's intro and outro are not replayed (it fades in
--- and out instead); the rows, boxes, big number and the multiplier's glow and
--- flash at x2 and x3 use its timings.
+-- and out instead); the rows, boxes, big number, CLEAN / SKETCHY and the
+-- multiplier's glow, flash and x3 flicker use its timings.
 
 local UI = S3GM_UI
 
@@ -85,6 +85,50 @@ local FLASHES = {
 	{ { 12.5, 0.5, 1, 2, 20 }, { 10.75, 0, 1, 4, 20 } },
 }
 
+-- At x3 the movie's script makes the blue glow and the x3 picture flicker:
+-- every 4 frames the glow takes a random 80-100% opacity and the picture
+-- 90-100% (mBlueGlow and mFlicker in trickdisplay2).
+local FLICKER_EVERY = 4 * FRAME
+local flickerAt, glowFlicker, artFlicker = -math.huge, 1, 1
+local function Flicker(now)
+	if now >= flickerAt + FLICKER_EVERY or now < flickerAt then
+		flickerAt = now
+		glowFlicker = 0.8 + 0.2 * math.random()
+		artFlicker = 0.9 + 0.1 * math.random()
+	end
+	return glowFlicker, artFlicker
+end
+
+-- CLEAN and SKETCHY after a landing (the movie's score text, labels clean
+-- and sketchy, counted in frames from the landing). CLEAN fades in over 6
+-- frames sliding right, holds and is gone by 26, while a blue glow washes
+-- over the number (peak at 6, gone by 29). SKETCHY comes on at once in red
+-- and fades out from 20 to 38 drifting right, while the number starts red
+-- and turns back to white over 30. The tag sits just right of the number.
+local CLEAN = Color(70, 205, 240)
+local CLEAN_SCORE = Color(150, 230, 255)
+local SKETCHY = Color(240, 60, 55)
+local SKETCHY_SCORE = Color(240, 95, 85)
+local TAG_H = 19
+local SEQ_HOLD, SEQ_FADE, NAME_LEAD = 1.4, 0.3, 0.15
+
+local function Tag(v, now)
+	local f = (now - (v.landAt or -math.huge)) / FRAME
+	if f < 0 or f > 40 then return end
+	if v.landing == 1 then
+		local alpha = f < 6 and f / 6 or math.Clamp(1 - (f - 16) / 10, 0, 1)
+		local glow = f < 6 and f / 6 or math.Clamp(1 - (f - 6) / 23, 0, 1)
+		return "CLEAN", CLEAN, alpha, Lerp(Ease(f / 26), -4, 16), CLEAN_SCORE, glow
+	elseif v.landing == 2 then
+		local alpha = math.Clamp(1 - (f - 20) / 18, 0, 1)
+		return "SKETCHY", SKETCHY, alpha, Lerp(Ease(f / 38), 0, 13), SKETCHY_SCORE, math.Clamp(1 - f / 30, 0, 1)
+	end
+end
+
+local function Mix(from, to, k)
+	return Color(Lerp(k, from.r, to.r), Lerp(k, from.g, to.g), Lerp(k, from.b, to.b))
+end
+
 local function Flash(f, first, peak, rise, fall)
 	if f < 0 then return 0 end
 	if f < rise then return Lerp(f / rise, first, peak) end
@@ -129,10 +173,12 @@ function S3.Draw(v)
 	local now = v.now or RealTime()
 	if a <= 0 then return end
 	if v.meat then return Meat(v) end
-	local m = v.multiplier
+	-- A finished line keeps the multiplier it got to on the disc.
+	local m = v.live and v.multiplier or (v.banked and v.lineMult) or 1
 	local tier = m >= 3 and 3 or m >= 2 and 2 or 1
-	-- At x1 the retail game shows nothing at all: no disc, no ring, no label.
-	if m >= 1.01 then
+	-- At x1 the retail game shows the empty disc: frosted, with the dark
+	-- track and the line timer's ring round it, but no label.
+	do
 		local f = (now - (v.tierAt or -math.huge)) / FRAME -- frames since x2 or x3 came in
 
 		UI.Shape("51", CX, CY, 1, 255, 255, 255, 255 * a)
@@ -142,6 +188,9 @@ function S3.Draw(v)
 		end
 		if tier > 1 then
 			local glow = math.Clamp(f / GLOW_IN, 0, 1)
+			local glowFlick, artFlick = 1, 1
+			if tier == 3 then glowFlick, artFlick = Flicker(now) end
+			glow = glow * glowFlick
 			UI.Shape(GLOWS[tier], CX, CY, GLOW_SCALE[tier], 255, 255, 255, 255 * a * glow)
 			for _, spec in ipairs(FLASHES[tier]) do
 				UI.Shape("64", CX, CY, spec[1], 255, 255, 255, 255 * a * Flash(f, spec[2], spec[3], spec[4], spec[5]))
@@ -151,21 +200,42 @@ function S3.Draw(v)
 			else
 				local k = math.Clamp(f / X3_IN, 0, 1)
 				local drop = 1 - k * k
-				UI.Shape(MULTIPLIER_ART[3], CX, CY, 1 + 0.5 * drop, 255, 255, 255, 255 * a * Lerp(k * k, 0.4, 1))
+				UI.Shape(MULTIPLIER_ART[3], CX, CY, 1 + 0.5 * drop, 255, 255, 255, 255 * a * Lerp(k * k, 0.4, 1) * artFlick)
 			end
-		else
+		elseif m >= 1.01 then
 			-- x1.5 and the like: the number pops when it goes up.
 			local pop = 1 + 0.25 * (1 - Ease((now - (v.multAt or -math.huge)) / POP))
 			UI.Futura(Multiplier(m), CX, CY - 14 * pop, 27 * pop, WHITE, a, TEXT_ALIGN_CENTER) -- ID_TRICKDISPLAY_15 is 27 high
 		end
 	end
 
-	local color = v.live and WHITE or (v.good and LINE or RED)
-	local big = v.live and v.sequence or v.banked or v.points
-	local setAlpha = v.live and Lerp(Ease((now - (v.scoreAt or -math.huge)) / SCORE_IN), 0.8, 1) or 1
-	UI.Futura(big or v.points, SCORE_X, SCORE_Y, SCORE_H, color, a * setAlpha, TEXT_ALIGN_LEFT)
-	if v.live and v.line then
-		UI.Futura("LINE: " .. v.line, LINE_X, LINE_Y, LINE_H, LINE, a * 0.9, TEXT_ALIGN_LEFT)
+	-- The trick sequence's number (and the names over it) hold a moment after
+	-- landing, then fade, leaving the disc and LINE with the timer running
+	-- round it (the game's own clips: about 1.5 s, names a touch first).
+	local landed = v.live and v.seqEndAt and now - v.seqEndAt or -1
+	local numberA = math.Clamp(1 - (landed - SEQ_HOLD - NAME_LEAD) / SEQ_FADE, 0, 1)
+	local namesA = math.Clamp(1 - (landed - SEQ_HOLD) / SEQ_FADE, 0, 1)
+	-- A line that just finished shows no number of its own (the game just
+	-- lets it go): the disc and LINE with the total, fading with the widget.
+	local finished = not v.live and v.banked ~= nil
+	if finished then namesA = 0 end
+	if not finished and numberA > 0 then
+		local color = v.live and WHITE or (v.good and LINE or RED)
+		local big = v.live and v.sequence or v.points
+		local setAlpha = v.live and Lerp(Ease((now - (v.scoreAt or -math.huge)) / SCORE_IN), 0.8, 1) or 1
+		local tag, tagColor, tagAlpha, tagX, scoreColor, wash = Tag(v, now)
+		if tag then color = Mix(color, scoreColor, wash) end
+		UI.Futura(big or v.points, SCORE_X, SCORE_Y, SCORE_H, color, a * setAlpha * numberA, TEXT_ALIGN_LEFT)
+		if tag and tagAlpha > 0 then
+			local x = SCORE_X + UI.FuturaWidth(big or v.points, SCORE_H) + 4 + tagX
+			UI.Futura(tag, x, SCORE_Y + 7, TAG_H, tagColor, a * tagAlpha * numberA, TEXT_ALIGN_LEFT)
+		end
+	end
+	-- The line's total shows once there is a multiplier (at x1 the game
+	-- shows just the sequence's number beside the empty disc).
+	local total = v.live and v.line or finished and v.banked
+	if total and m >= 1.01 then
+		UI.Futura("LINE: " .. total, LINE_X, LINE_Y, LINE_H, LINE, a * 0.9, TEXT_ALIGN_LEFT)
 	end
 
 	if v.readouts and #v.readouts > 0 then Readouts(v.readouts, a, now) end
@@ -186,10 +256,10 @@ function S3.Draw(v)
 				local k = Ease((now - v.trickAt[idx]) / SHIFT)
 				size, alpha = Lerp(k, size * 1.25, size), Lerp(k, alpha * 0.5, alpha)
 			end
-			UI.Futura(stack[idx], TRICK_X, y, size, row == 1 and TRICK or OLDER, a * alpha, TEXT_ALIGN_LEFT)
+			UI.Futura(stack[idx], TRICK_X, y, size, row == 1 and TRICK or OLDER, a * alpha * namesA, TEXT_ALIGN_LEFT)
 		end
-	elseif v.trick and v.trick ~= "" then
-		UI.Futura(v.trick, TRICK_X, TRICK_Y, TRICK_H, TRICK, a * 0.8, TEXT_ALIGN_LEFT)
+	elseif v.live and v.trick and v.trick ~= "" then
+		UI.Futura(v.trick, TRICK_X, TRICK_Y, TRICK_H, TRICK, a * 0.8 * namesA, TEXT_ALIGN_LEFT)
 	end
 
 	-- FAKIE and SWITCH: the movie's curved labels on their dark arc left of

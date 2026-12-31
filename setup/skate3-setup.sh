@@ -54,7 +54,7 @@ fetch() { curl -fsSL --retry 3 -o "$2" "$1"; }
 
 command -v curl >/dev/null || die "curl is required"
 if $mac && [ ! -f "$here/bin/gmcl_skate3_osx64.dll" ]; then
-    die "This is the Windows and Linux download. Get the Mac one (the zip ending in -Mac.zip) from the same place you got this one."
+    die "There is no Mac version of S3GM from v2.6.0 on. Play the Windows version of Garry's Mod through Wine instead (v2.5.0 was the last Mac download)."
 fi
 mkdir -p "$cache"
 

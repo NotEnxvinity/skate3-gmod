@@ -41,11 +41,9 @@ Video walkthrough of this whole install: https://youtu.be/oGdIwMNwp14
                        if it asks. If it only opens as text: right-click >
                        Properties > Permissions > Is executable, or run
                        "bash S3GM-setup-Linux.sh" in a terminal)
-     Mac:              S3GM-setup-Mac.command (in the Mac download, the
-                       zip ending in -Mac.zip. The first time macOS
-                       blocks it: System Settings >
-                       Privacy & Security > Open Anyway, or run
-                       "bash S3GM-setup-Mac.command" in Terminal)
+     Mac:              there is no Mac version from v2.6.0 on. Play the
+                       Windows version of Garry's Mod through Wine
+                       instead (v2.5.0 was the last Mac download)
 3. A window shows your garrysmod folder and your Skate 3 disc. Fix either
    with Browse, press Install, and wait for "All set". It shows the S3GM
    version it installed. The first run takes a few minutes.
@@ -71,8 +69,9 @@ from their own disc.
 Controls
 --------
 Skate 3's own: A pushes, Y gets on and off the board, the right stick flicks
-tricks, triggers grab. B (R1) is the attack button: a board smack when the
-board is in your hand, punches without it. Hold L1 (Shift on keyboard) for the quick menu: D-pad
+tricks, triggers grab. On foot, hold R1 to punch whoever is in front of you
+(players or NPCs), or smack them when the board is in your hand; B throws
+one swing. Hold L1 (Shift on keyboard) for the quick menu: D-pad
 down drops a session marker, hold D-pad up to go back to it, left interacts
 with what you're next to, Y opens the games list and X opens settings (D-pad up
 and down pick a row, left and right change a setting, B goes back). Tap the
@@ -116,6 +115,18 @@ Servers: skate3_bail_damage turns bail damage on or off (fractures and breaks
 cost extra: skate3_bail_damage_fracture, skate3_bail_damage_break),
 skate3_blood 0 turns off blood splats, skate3_spawned_props 0 makes spawned
 props passable to the board again, skate3_enabled 0 turns the mode off.
+
+
+Uninstall
+---------
+Run setup again and press Uninstall... (bottom left on Windows, right of
+Install on Linux). It lists exactly what it will delete from your
+garrysmod folder and asks first: only S3GM's own files (the addon, the skate
+module, what setup converted from your disc, your S3GM settings and Surface
+tool flags), never your other addons. Tick the box to also delete setup's own
+downloads (Python, the converters, vgmstream). Close Garry's Mod first. Then
+unsubscribe from S3GM on the Steam Workshop, if you subscribed:
+https://steamcommunity.com/sharedfiles/filedetails/?id=3814357793
 
 
 Credits

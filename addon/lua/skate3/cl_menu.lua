@@ -18,7 +18,7 @@ local Keyboard = S3GM_Keyboard -- loaded just before this file
 
 -- What "Reset these to defaults" puts back.
 local DEFAULTS = { "skate3_stance", "skate3_camera", "skate3_retail_audio", "skate3_sounds", "skate3_bail_sounds", "skate3_footsteps",
-	"skate3_volume", "skate3_score_hud", "skate3_score_style", "skate3_ui_style", "skate3_ui_crisp", "skate3_ui_glyphs", "skate3_ui_world", "skate3_menu", "skate3_marker_static", "skate3_hud", "skate3_melee", "skate3_update_notices", "skate3_hom_look", "skate3_ui_hd" }
+	"skate3_volume", "skate3_score_hud", "skate3_ui_flickit", "skate3_ui_flickit_pos", "skate3_score_style", "skate3_ui_style", "skate3_ui_crisp", "skate3_ui_glyphs", "skate3_ui_world", "skate3_menu", "skate3_marker_static", "skate3_marker_static_sound", "skate3_hud", "skate3_melee", "skate3_update_notices", "skate3_hom_look", "skate3_bail_target", "skate3_bail_target_opacity", "skate3_ui_hd" }
 for _, p in ipairs(Boards.PARTS) do
 	DEFAULTS[#DEFAULTS + 1] = p.look
 	DEFAULTS[#DEFAULTS + 1] = p.color
@@ -155,6 +155,8 @@ hook.Add("PopulateToolMenu", "skate3_menu", function()
 		panel:NumSlider("Volume", "skate3_volume", 0, 1, 2)
 
 		panel:CheckBox("Show the trick score", "skate3_score_hud")
+		panel:CheckBox("Show the flick-it Trick Analyzer", "skate3_ui_flickit")
+		panel:ControlHelp("Skate 3's Trick Analyzer: an orange line draws your trick stick's path, and the arrow of the trick you did pops in over it (the game's own art, from your disc). Bottom right by default; pick Flick-it spot in the L1 settings (or skate3_ui_flickit_pos center) for the bottom middle, where Skate 3 has it.")
 		Choices(panel, "Interface look", "skate3_ui_style", {
 			{ "Skate 3 (from your disc)", "skate3" },
 			{ "Minimal", "minimal" },
@@ -174,6 +176,7 @@ hook.Add("PopulateToolMenu", "skate3_menu", function()
 		panel:CheckBox("Contextual menu (hold L1 or Shift)", "skate3_menu")
 		panel:ControlHelp("Hold L1 for the menu: D-pad down places your marker, hold up goes back to it, left interacts, right customizes, Y opens games and X opens settings (up and down pick a row, left and right change a setting, B goes back).")
 		panel:CheckBox("Static going back to the marker", "skate3_marker_static")
+		panel:CheckBox("Static sound going back to the marker", "skate3_marker_static_sound")
 		panel:ControlHelp("Skate 3's TV static fades in while you hold the way back and fills the screen as you go. It flickers: turn it off if flashing images bother you.")
 		local Gestures = S3GM_Gestures
 		if Gestures then
@@ -189,15 +192,22 @@ hook.Add("PopulateToolMenu", "skate3_menu", function()
 		panel:ControlHelp("Looks at GitHub shortly after you join a game (about once every six hours) and, if S3GM has a newer release, shows a small card once and an \"Update available\" line in the menu's Settings. Off means no check at all. Console: skate3_update_check checks right now.")
 		panel:CheckBox("Show the status line", "skate3_hud")
 		panel:CheckBox("Hall of Meat", "skate3_hall_of_meat")
-		panel:ControlHelp("Bails score points and break bones, shown in red, with the skeleton showing through your skater. Bail on purpose: hold both triggers and click both sticks.")
+		panel:ControlHelp("Bails score points and break bones, shown in red, with the hurt bones showing through your skater (white when fractured, light red when broken). Bail on purpose: hold both triggers and click both sticks.")
 		Choices(panel, "Hall of Meat bones", "skate3_hom_look", {
 			{ "Skeleton (Skate 3's own)", "skeleton" },
 			{ "X-ray (plain bone lines)", "xray" },
 		})
 		panel:ControlHelp("The skeleton is Skate 3's own Hall of Meat model, made from your disc by the setup: run the S3GM setup again after updating if it isn't there yet (until then you get the X-ray lines).")
 
-		panel:CheckBox("Punch and smack other players", "skate3_melee")
-		panel:ControlHelp("On foot, B or R1 (F or Ctrl): punches, or a smack with the board when you hold it. Skaters who run into each other bail.")
+		Choices(panel, "Bail target", "skate3_bail_target", {
+			{ "Only in Hall of Meat (Skate 3)", "2" },
+			{ "Every bail", "1" },
+			{ "Off", "0" },
+		})
+		panel:ControlHelp("A red and white bullseye on the ground where a bail through the air is going to land. Skate 3 shows it only in Hall of Meat.")
+
+		panel:CheckBox("Punch and smack players and NPCs", "skate3_melee")
+		panel:ControlHelp("On foot, hold R1 (Ctrl) like in Skate 3: you punch whoever is in front of you, or smack them with the board when you hold it. B (F) throws one swing. Skaters who run into each other bail.")
 		-- Server settings: the host's to change (a dedicated server sets them in its config).
 		if game.SinglePlayer() or LocalPlayer():IsListenServerHost() then
 			panel:CheckBox("Server: skaters crash into other players", "skate3_player_collision")
@@ -205,6 +215,8 @@ hook.Add("PopulateToolMenu", "skate3_menu", function()
 			panel:CheckBox("Server: punches and board swings", "skate3_player_hits")
 			panel:NumSlider("Server: health a punch takes", "skate3_hit_damage", 0, 50, 0)
 			panel:ControlHelp("0 health means hits don't hurt, they just knock people over.")
+			panel:CheckBox("Server: punches and smacks hit NPCs", "skate3_npc_hits")
+			panel:NumSlider("Server: health a punch takes from an NPC", "skate3_npc_hit_damage", 0, 100, 0)
 		end
 
 		BoardChoices(panel)

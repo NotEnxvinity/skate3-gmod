@@ -192,10 +192,13 @@ local SETTINGS = {
 	{ "Camera", "skate3_camera", { { "Low", "low" }, { "Normal", "normal" }, { "High", "high" } } },
 	{ "Volume", "skate3_volume", { { "0%", "0" }, { "25%", "0.25" }, { "50%", "0.5" }, { "75%", "0.75" }, { "100%", "1" } }, number = true },
 	{ "Trick score", "skate3_score_hud", ONOFF },
+	{ "Flick-it stick", "skate3_ui_flickit", ONOFF },
+	{ "Flick-it spot", "skate3_ui_flickit_pos", { { "Bottom right", "right" }, { "Bottom middle", "center" } } },
 	{ "Look", "skate3_ui_style", { { "Skate 3", "skate3" }, { "Minimal", "minimal" }, { "Half-Life 2", "hl2" } } },
 	{ "Button pictures", "skate3_ui_glyphs", { { "Automatic", "auto" }, { "Xbox", "xbox" }, { "PlayStation", "playstation" } } },
 	{ "Score beside the skater", "skate3_ui_world", ONOFF },
 	{ "Marker static", "skate3_marker_static", ONOFF },
+	{ "Marker static sound", "skate3_marker_static_sound", ONOFF },
 	{ "Hall of Meat", "skate3_hall_of_meat", ONOFF },
 	{ "Hall of Meat bones", "skate3_hom_look", { { "Skeleton", "skeleton" }, { "X-ray", "xray" } },
 		after = function(value)
@@ -530,6 +533,8 @@ local LETTERS = { L_Bumper = "L1", X = "X", Y = "Y" }
 function UI.Arrow(name, cx, cy, size, color)
 	local shape = ARROWS[name]
 	if not shape then
+		-- The PlayStation set's face buttons are their symbols, tinted.
+		if UI.GlyphSet() == "playstation" and UI.PlayStationSymbol(name, cx, cy, size * 2.6, color) then return end
 		local letters = LETTERS[name]
 		if letters then
 			local X, Y = UI.P(cx, cy)
@@ -644,7 +649,7 @@ local function DrawList(look, style)
 	local last_ = math.min(n, first + MAX_ROWS - 1)
 	local shown = last_ - first + 1
 
-	local hint = list.onAdjust and "Up / Down  Select      Left / Right  Change      B  Back"
+	local hint = list.onAdjust and ("Up / Down  Select      Left / Right  Change      " .. UI.ButtonWord("B") .. "  Back")
 		or "Up / Down  Select      Right  Choose      Left  Back"
 	local width = math.max(look.Width(list.title or "", 20) + 40, look.Width(hint, 16) + 40, 360)
 	for i = first, last_ do

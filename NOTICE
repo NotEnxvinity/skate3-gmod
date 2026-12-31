@@ -88,3 +88,7 @@ coordinate and size in it is rewritten.
 setup/setup_fonts.py embeds Jost (Latin subset, regular and bold) for the
 setup page, SIL Open Font License 1.1, Copyright 2020 The Jost Project Authors
 (https://github.com/indestructible-type/Jost); the licence text is in that file.
+
+native/patches/skate-host-zzzzzzzzzz-scoring.patch ports the scoring fixes of
+SK8-ENGINE's crates/skate-game scoring_runtime.rs and scoring_runtime/rotation.rs
+(https://github.com/SK8-ENGINE/skate-3-rust-engine, GPL-3.0, commit 2e16697).

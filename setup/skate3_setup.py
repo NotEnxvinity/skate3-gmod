@@ -315,6 +315,110 @@ def workshop_copy(gmod):
     return (steamapps / 'workshop/content/4000' / WORKSHOP_ID).is_dir()
 
 
+# Everything setup puts inside the garrysmod folder, for Uninstall. Keep it in
+# step with install() and with $Installed in windows-setup.ps1 (a test checks
+# the two match). s3gm_futura.ttf is the font's name before v2.2.2.
+INSTALLED = ('addons/skate3', 'data/skate3', 'sound/skate3', 'materials/skate3/park',
+             'resource/fonts/s3gm_futura_b.ttf', 'resource/fonts/s3gm_futura.ttf',
+             *('lua/bin/' + m for m in MODULES))
+WORKSHOP_URL = 'steamcommunity.com/sharedfiles/filedetails/?id=' + WORKSHOP_ID
+# Set when the player ticked "also delete setup's downloads": they go once the window closes.
+CACHE_LATER = threading.Event()
+
+
+def helper_cache():
+    """Setup's own downloads (Python, the engine's converters, vgmstream),
+    where the launchers keep them: %LOCALAPPDATA%\\skate3-gmod or
+    ~/.cache/skate3-gmod."""
+    if os.name == 'nt':
+        base = os.environ.get('LOCALAPPDATA') or str(Path.home() / 'AppData/Local')
+    else:
+        base = os.environ.get('XDG_CACHE_HOME') or str(Path.home() / '.cache')
+    return Path(base) / 'skate3-gmod'
+
+
+def installed_files(gmod):
+    """What of S3GM's is in this garrysmod folder now, as paths inside it."""
+    gmod = Path(gmod)
+    return [gmod / p for p in INSTALLED if (gmod / p).exists() or (gmod / p).is_symlink()]
+
+
+def remove_path(path):
+    """Deletes one file or folder (a link is removed, never followed)."""
+    path = Path(path)
+    if path.is_symlink() or not path.is_dir():
+        path.unlink()
+        return
+
+    def writable(func, name, _):
+        # A read-only file or folder (it happens on Windows and on a Mac) is made writable and tried again.
+        os.chmod(os.path.dirname(name), 0o700)
+        if not os.path.islink(name):
+            os.chmod(name, 0o700 if os.path.isdir(name) else 0o600)
+        func(name)
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=writable)
+    else:
+        shutil.rmtree(path, onerror=writable)
+
+
+def uninstall(gmod, report):
+    """Removes everything setup put in this garrysmod folder (INSTALLED) and
+    nothing else. Returns what couldn't be removed, for the caller to show."""
+    found = garrysmod_in(gmod)
+    if found is None:
+        raise RuntimeError(f"There's no Garry's Mod in {gmod}. Pick the garrysmod folder inside GarrysMod.")
+    gmod = found
+    problems = []
+    items = installed_files(gmod)
+    if not items:
+        report(f'Nothing of S3GM\'s is in {gmod}.')
+    for path in items:
+        try:
+            remove_path(path)
+            report(f'Removed {path}')
+        except OSError as error:
+            problems.append(f'{path}: {error}')
+            report(f'Couldn\'t remove {path} ({error})')
+    # materials/skate3 holds only the park pieces; leave the folder if anything else is in it.
+    try:
+        (gmod / 'materials/skate3').rmdir()
+    except OSError:
+        pass
+    if problems:
+        problems.insert(0, 'Close Garry\'s Mod, then press Uninstall again.')
+    return problems
+
+
+def remove_cache(report):
+    """Deletes setup's own downloads. Run last, once the window is closed:
+    the Python running this setup lives there."""
+    cache = helper_cache()
+    if cache.name != 'skate3-gmod' or not cache.is_dir():
+        return True
+    try:
+        remove_path(cache)
+        report(f'Removed setup\'s downloads in {cache}')
+        return True
+    except OSError as error:
+        report(f'Couldn\'t remove all of {cache} ({error}); delete that folder yourself.')
+        return False
+
+
+def uninstall_note(gmod, problems=(), cache=False):
+    """What the window says once Uninstall is done."""
+    text = f'S3GM is uninstalled from {gmod}.' if not problems else \
+        'S3GM is partly uninstalled. These couldn\'t be removed:\n\n' + '\n'.join(problems)
+    if cache:
+        text += '\n\nSetup\'s own downloads are deleted when you close setup.'
+    if workshop_copy(gmod):
+        text += ('\n\nYou\'re still subscribed to S3GM on the Steam Workshop. Unsubscribe there too, or Garry\'s Mod '
+                 'keeps loading it: ' + WORKSHOP_URL)
+    else:
+        text += '\n\nIf you ever subscribed to S3GM on the Steam Workshop, unsubscribe there too: ' + WORKSHOP_URL
+    return text
+
+
 def put_module(src, dst):
     """Copies a skate module over an older one. An old copy that is read-only
     or belongs to someone else (it happens on a Mac) is made writable or
@@ -547,7 +651,10 @@ def window(gmod, game=None, web=False):
     if web or os.environ.get('S3GM_WEB') == '1':
         import setup_web
         setup_web.serve(gmod, game, {'version': s3gm_version, 'garrysmod_in': garrysmod_in, 'install': install,
-                                     'workshop_copy': workshop_copy, 'workshop_note': WORKSHOP_NOTE})
+                                     'workshop_copy': workshop_copy, 'workshop_note': WORKSHOP_NOTE,
+                                     'installed_files': installed_files, 'helper_cache': helper_cache,
+                                     'uninstall': uninstall, 'uninstall_note': uninstall_note,
+                                     'remove_cache_later': CACHE_LATER.set})
         return
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
@@ -625,9 +732,14 @@ def window(gmod, game=None, web=False):
         'Skate 3\'s own sound engine (beta): also prepare its sounds from your disc. '
         'Needs a few GB of free space and a few more minutes.')).pack(anchor='w', pady=(12, 0))
 
-    # Above the log, so a short window can't push it out of sight.
-    button = ttk.Button(frame, text='Install')
-    button.pack(anchor='w', pady=(14, 0))
+    # Above the log, so a short window can't push it out of sight. Uninstall
+    # sits at the far end, away from Install.
+    actions = ttk.Frame(frame)
+    actions.pack(fill='x', pady=(14, 0))
+    button = ttk.Button(actions, text='Install')
+    button.pack(side='left')
+    remove = ttk.Button(actions, text='Uninstall...')
+    remove.pack(side='right')
     log = tk.Text(frame, height=10, state='disabled', wrap='word')
     log.pack(fill='both', expand=True, pady=12)
     progress = ttk.Progressbar(frame, mode='indeterminate')
@@ -653,6 +765,7 @@ def window(gmod, game=None, web=False):
             return
         wants_engine = engine.get()
         button.configure(state='disabled')
+        remove.configure(state='disabled')
         progress.start()
 
         def work():
@@ -663,6 +776,74 @@ def window(gmod, game=None, web=False):
                 traceback.print_exc()
                 messages.put(('error', str(error)))
         threading.Thread(target=work, daemon=True).start()
+
+    def ask_uninstall():
+        """Lists exactly what Uninstall removes from the picked garrysmod
+        folder, with a box for setup's own downloads, and asks first."""
+        folder = garrysmod_in(target.get().strip().strip('"')) if target.get().strip() else None
+        if folder is None:
+            messagebox.showerror('S3GM setup', 'There\'s no Garry\'s Mod in that folder. '
+                                 'Press Browse and pick the garrysmod folder S3GM is installed in.')
+            return
+        target.set(str(folder))
+        items = installed_files(folder)
+        cache = helper_cache()
+        if not items and not cache.is_dir():
+            messagebox.showinfo('S3GM setup', f'S3GM isn\'t installed in {folder}, so there\'s nothing to remove.')
+            return
+        box = tk.Toplevel(root)
+        box.title('Uninstall S3GM')
+        box.transient(root)
+        box.resizable(False, False)
+        body = ttk.Frame(box, padding=20)
+        body.pack(fill='both', expand=True)
+        if items:
+            listed = '\n'.join('   ' + str(p.relative_to(folder)).replace('\\', '/') for p in items)
+            text = (f'This deletes S3GM from {folder}:\n\n{listed}\n\n'
+                    'That\'s the addon, the skate module, what setup converted from your disc, and your S3GM '
+                    'settings and Surface tool map flags. Nothing else in Garry\'s Mod is touched. Close Garry\'s Mod first.')
+        else:
+            text = f'Nothing of S3GM\'s is left in {folder}.'
+        ttk.Label(body, text=text, justify='left', wraplength=520).pack(anchor='w')
+        also = tk.BooleanVar(value=False)
+        if cache.is_dir():
+            # A ttk check box can't wrap its text, so the details go under it.
+            ttk.Checkbutton(body, variable=also, text='Also delete setup\'s own downloads').pack(anchor='w', pady=(12, 0))
+            ttk.Label(body, justify='left', wraplength=500, text=(
+                f'Python, the engine\'s converters and vgmstream, in {cache}. '
+                'Installing again downloads them again.')).pack(anchor='w', padx=(22, 0))
+        buttons = ttk.Frame(body)
+        buttons.pack(fill='x', pady=(16, 0))
+
+        def go():
+            drop_cache = also.get()
+            box.destroy()
+            if not items and not drop_cache:
+                return
+            if drop_cache:
+                CACHE_LATER.set()
+            button.configure(state='disabled')
+            remove.configure(state='disabled')
+            progress.start()
+
+            def work():
+                try:
+                    problems = uninstall(folder, lambda text: messages.put(('log', text)))
+                    messages.put(('uninstalled', (folder, problems, drop_cache)))
+                except Exception as error:
+                    traceback.print_exc()
+                    messages.put(('error', str(error)))
+            threading.Thread(target=work, daemon=True).start()
+        ok = ttk.Button(buttons, text='Uninstall', command=go)
+        ok.pack(side='right')
+        ttk.Button(buttons, text='Cancel', command=box.destroy).pack(side='right', padx=(0, 8))
+        box.bind('<Escape>', lambda _: box.destroy())
+        box.update_idletasks()
+        x = root.winfo_rootx() + (root.winfo_width() - box.winfo_reqwidth()) // 2
+        y = root.winfo_rooty() + (root.winfo_height() - box.winfo_reqheight()) // 3
+        box.geometry(f'+{max(x, 0)}+{max(y, 0)}')
+        # Cancel is the safe default: Return doesn't delete anything.
+        box.grab_set()
 
     def finished(text):
         """The "All set" box: Finish closes the setup and its terminal window."""
@@ -695,7 +876,12 @@ def window(gmod, game=None, web=False):
             else:
                 progress.stop()
                 button.configure(state='normal')
-                if kind == 'done':
+                remove.configure(state='normal')
+                if kind == 'uninstalled':
+                    folder, problems, cache = text
+                    outcome['code'] = 0
+                    finished(uninstall_note(folder, problems, cache))
+                elif kind == 'done':
                     if text:
                         # A step that was skipped must not hide in the log.
                         messagebox.showwarning('S3GM setup', 'Installed, but not everything worked:\n\n'
@@ -712,6 +898,7 @@ def window(gmod, game=None, web=False):
         root.after(100, poll)
 
     button.configure(command=start)
+    remove.configure(command=ask_uninstall)
     if not gmod:
         say('Garry\'s Mod wasn\'t found automatically. Press Browse next to it to pick its garrysmod folder.')
     poll()
@@ -755,7 +942,11 @@ def main():
     else:
         gmod = find_gmod()
     if args.window or args.game is None:
-        return window(gmod, args.game, args.web) or 0
+        code = window(gmod, args.game, args.web) or 0
+        # Uninstall's "also delete setup's downloads", now nothing runs from there.
+        if CACHE_LATER.is_set():
+            remove_cache(lambda text: print(text, flush=True))
+        return code
     if gmod is None:
         print('error: Garry\'s Mod not found; pass --gmod <garrysmod folder>', file=sys.stderr)
         return 2

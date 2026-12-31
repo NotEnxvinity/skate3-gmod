@@ -1,0 +1,114 @@
+diff --git a/skate/crates/skate-host/src/physics/player_state/selection.rs b/skate/crates/skate-host/src/physics/player_state/selection.rs
+index 1290d3a..b6de260 100644
+--- a/skate/crates/skate-host/src/physics/player_state/selection.rs
++++ b/skate/crates/skate-host/src/physics/player_state/selection.rs
+@@ -54,9 +54,34 @@ pub(super) fn advance(
+     }
+     if skater.wipeout.requests_wipeout(&skater.player_input.processed) {
+         let state = format!("{current:?}");
+-        skater.wipeout.note(physics.ticks, &state);
++        skater.wipeout.note(physics.ticks, &state, &rail(&skater.player_input.processed.grind));
++    } else if skater.wipeout.requests_runout(&skater.player_input.processed) {
++        let state = format!("{current:?}, stepped off");
++        skater.wipeout.note(physics.ticks, &state, &rail(&skater.player_input.processed.grind));
++    } else if requested == PhysicalStateId::WipeoutGround && current != requested {
++        let state = format!("{current:?}");
++        skater.wipeout.note_unasked(physics.ticks, &state, &rail(&skater.player_input.processed.grind));
+     }
+     //SystemLogic82DB6000 clears the per-frame Wipeout request accumulator.
+     skater.wipeout.state.clear_after_selection();
+     Ok(())
+ }
++/// What the grind check made of the rail at hand, for the mod's console.
++fn rail(grind: &skate_core::player::input_phase::GrindInvestigationFields) -> String {
++    if !grind.valid_1488 {
++        return String::new();
++    }
++    let kind = match grind.geometry_kind_1464 {
++        0 => "thin rail",
++        1 => "fat rail",
++        2 => "ledge",
++        _ => "rail that can't be ground",
++    };
++    format!(
++        " (at a {kind}, grind {}, entry {:.1} m/s, yaw {:.0}, pitch {:.0})",
++        grind.family_1248,
++        grind.impact_speed_1492,
++        grind.yaw_1504.to_degrees(),
++        grind.pitch_1508.to_degrees()
++    )
++}
+diff --git a/skate/crates/skate-host/src/physics/wipeout.rs b/skate/crates/skate-host/src/physics/wipeout.rs
+index f916cac..ff50c41 100644
+--- a/skate/crates/skate-host/src/physics/wipeout.rs
++++ b/skate/crates/skate-host/src/physics/wipeout.rs
+@@ -11,6 +11,8 @@ pub(crate) struct Wipeout {
+     pub state: Requests,
+     /// What asked for the last wipeout, in words, for the mod's console.
+     pub last: String,
++    /// The tick `last` is from.
++    noted: u64,
+     settings: Settings,
+     modes: [Mode; 5],
+ }
+@@ -31,6 +33,7 @@ impl Wipeout {
+         Ok(Self {
+             state,
+             last: String::new(),
++            noted: 0,
+             settings,
+             modes,
+         })
+@@ -59,7 +62,7 @@ impl Wipeout {
+     }
+     /// Notes why a wipeout was just requested: the request flags are cleared
+     /// right after state selection, so this is the last chance to read them.
+-    pub(crate) fn note(&mut self, tick: u64, state: &str) {
++    pub(crate) fn note(&mut self, tick: u64, state: &str, rail: &str) {
+         const NAMES: [&str; 34] = [
+             "body or arms hit something too hard",
+             "skeleton pulled too far from the board",
+@@ -70,15 +73,15 @@ impl Wipeout {
+             "landed too fast into the surface",
+             "vehicle contact",
+             "landed a grind too hard",
+-            "9",
+-            "10",
++            "grind entry changed speed too much",
++            "slid out",
+             "balance ran out",
+             "12",
+-            "13",
+-            "14",
++            "nose too steep against the rail",
++            "too fast across the rail",
+             "15",
+             "conflicting contact",
+-            "17",
++            "stuck leaving a grind",
+             "skeleton squashed",
+             "leaning into a steep surface",
+             "opposing contacts",
+@@ -108,7 +111,21 @@ impl Wipeout {
+                 })
+             })
+             .collect();
+-        self.last = format!("tick {tick} in {state}: {}", reasons.join(", "));
++        self.noted = tick;
++        let reasons = if reasons.is_empty() {
++            "the game's own call, no reason given".to_string()
++        } else {
++            reasons.join(", ")
++        };
++        self.last = format!("tick {tick} in {state}: {reasons}{rail}");
++    }
++    /// A wipeout nobody asked for in the last moments, so the last note is an
++    /// old one and must not be read as the reason for this.
++    pub(crate) fn note_unasked(&mut self, tick: u64, state: &str, rail: &str) {
++        if tick.saturating_sub(self.noted) > 3 {
++            self.noted = tick;
++            self.last = format!("tick {tick} in {state}: no reason asked for{rail}");
++        }
+     }
+     pub(crate) fn mode(&self, p: &ProcessedPhysicsInput) -> Result<Mode, String> {
+         self.modes

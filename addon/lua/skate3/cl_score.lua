@@ -13,10 +13,70 @@ Score.Meat = Meat
 
 local UI = S3GM_UI
 local Skate3 = include("skate3/cl_score_skate3.lua")
+local Spin = include("skate3/cl_score_spin.lua")
 
 local cv_score = CreateClientConVar("skate3_score_hud", "1", true, false, "Show the trick score widget")
 -- Retired: the look is skate3_ui_style now (with skate3_ui_world for where).
 CreateClientConVar("skate3_score_style", "world", true, false, "Old setting, no longer used")
+
+-- Skate 2's landing thump: on a hard landing the whole score block drops and
+-- springs back. Measured off retail Skate 2 at 60 fps (RPCS3, 720p): it slides
+-- straight down 9.86 px a frame for 5 frames (49.3 px, 6.8% of the screen's
+-- height), holds a frame, then eases home losing a third of what's left every
+-- frame (x0.675 a frame, gone in about 0.2 s). No sideways motion, no scale,
+-- no overshoot. Every thump in the clip was the same size, big drop or small;
+-- the one flat-ground trick that got none was a weak pop (about 0.27 m: 0.47 s
+-- in the air), while good pops on flat thump too. So it's a threshold on how
+-- far the skater fell from the top of the jump, not a scale.
+-- skate3_ui_thump: 0 off, 1 Skate 2's (same size every time), 2 sized by the hit.
+local cv_thump = CreateClientConVar("skate3_ui_thump", "1", true, false,
+	"Skate 2's score thump on hard landings (0 off, 1 Skate 2's: same size every time, 2 bigger for bigger hits)")
+local cv_thump_min = CreateClientConVar("skate3_ui_thump_min", "0.4", true, false,
+	"How far (metres) the skater must fall from the top of the jump to the landing to thump the score")
+local THUMP_DROP, THUMP_FRAMES, THUMP_HOLD, THUMP_KEEP = 49.3, 5, 1, 0.675
+local THUMP_UNITS = 39.37 -- map units per metre
+local thumpAt, thumpSize, thumpTop, thumpLast = -math.huge, 1, nil, nil
+
+-- How far down (canvas pixels, 720 high) the score is this frame.
+function Score.Thump(now)
+	local f = ((now or RealTime()) - thumpAt) * 60
+	if f < 0 then return 0 end
+	local d
+	if f <= THUMP_FRAMES then
+		d = THUMP_DROP * f / THUMP_FRAMES
+	elseif f <= THUMP_FRAMES + THUMP_HOLD then
+		d = THUMP_DROP
+	else
+		d = THUMP_DROP * THUMP_KEEP ^ (f - THUMP_FRAMES - THUMP_HOLD)
+		if d < 0.05 then return 0 end
+	end
+	return d * thumpSize
+end
+
+-- Watches the jump: its highest point, and how far below that the board lands.
+-- A high pop on flat ground or a drop off something both count. A bail
+-- straight off the jump isn't a landing.
+local function WatchLanding(pose, now)
+	local state = pose.state or ""
+	local kind = state:find("^Grind") and "grind" or state:find("^Wipeout") and "bail"
+		or (state:find("^Biped") or state == "OffBoardPushing") and "foot"
+		or state:find("Air") and "air" or "ground"
+	local z = pose.pos and pose.pos[3]
+	if kind == "air" then
+		if z and (not thumpTop or z > thumpTop) then thumpTop = z end
+	else
+		if kind == "ground" and thumpLast == "air" and thumpTop and z and cv_thump:GetInt() > 0 then
+			local fall, min = (thumpTop - z) / THUMP_UNITS, math.max(cv_thump_min:GetFloat(), 0.01)
+			if fall >= min then
+				thumpAt = now
+				-- Sized by the fall: two thirds at the line, full at twice it, 1.4x at most.
+				thumpSize = cv_thump:GetInt() == 2 and math.Clamp(0.66 + 0.34 * (fall - min) / min, 0.66, 1.4) or 1
+			end
+		end
+		thumpTop = nil
+	end
+	thumpLast = kind
+end
 
 -- How long a finished line stays on screen, and how long it fades.
 local HOLD = 2.5
@@ -101,6 +161,11 @@ local function Lookup(part)
 	return part
 end
 
+local cv_spin = CreateClientConVar("skate3_ui_spin", "1", true, false,
+	"Name a jump's spin in its trick, the way Skate 3 does (Kickflip 360, FS Half-Cab)")
+local cv_spin_flip = CreateClientConVar("skate3_spin_flip", "0", true, false,
+	"Swap FS and BS in spin names, if they come out the wrong way round")
+
 local names = {}
 local function TrickName(label)
 	if label == "" then return "" end
@@ -168,11 +233,23 @@ local shown = 0 -- what the widget showed last, kept while it fades
 local lastTrick = ""
 local tricks = {} -- this line's trick names, oldest first (the stack above the disc)
 local trickAt = {} -- when each of those was added (the stack animates on it)
+-- What each of those names was made from, while its jump can still spin
+-- further: { base = trick name or nil (a spin with no trick), jump = which jump }.
+local trickInfo = {}
+local lastCount -- the engine's trick counter when the stack last grew
+local groundTrick -- { jump, at }: the last trick, done before leaving the ground
 local scoreAt, multAt, lastMult = -math.huge, -math.huge, 1 -- when the big number last changed, when the multiplier last went up
 local tierAt = -math.huge -- when the multiplier last reached x2 or x3
+-- The latest landing that paid a sequence out: 1 clean, 2 sketchy, 0 neither
+-- (from the engine's own score), when it happened and the landings counter.
+local landing, landAt, landings = 0, -math.huge, nil
 local lastLabel = ""
+local lastName -- the latest row's name, spin and all
 local lastSeq = 0 -- the last trick sequence's score, the big number in Skate 3's look
 local wasLive = false
+-- When the trick sequence last landed (the number and names fade a moment
+-- after, as in the game), and the multiplier the line got to.
+local seqEndAt, lineMult = nil, 1
 -- Distance readouts (Skate 3's "Air Distance 30.2 ft" boxes). They only show a
 -- number: no score comes with them. Garry's Mod units are inches.
 local readouts = {} -- { air = { feet, at }, manual = { feet, at } }
@@ -262,6 +339,86 @@ local function ReadoutRows()
 	return rows
 end
 
+local function Push(name, info, now)
+	tricks[#tricks + 1] = name
+	trickAt[#tricks] = now
+	trickInfo[#tricks] = info
+	if #tricks > 3 then
+		table.remove(tricks, 1)
+		table.remove(trickAt, 1)
+		table.remove(trickInfo, 1)
+	end
+end
+
+-- How long before leaving the ground a trick still counts as the jump's
+-- (a flip is called at the pop, a moment before the air starts).
+local POP = 0.25
+
+-- The trick stack: a new row each time the engine calls a new trick (its
+-- counter, or a new name from a module without one), the current row renamed
+-- when the engine changes the trick in place (Skate 3's CurrentTrickModified).
+-- Rows of the latest jump take its spin, live, until the next jump.
+local function UpdateStack(sc, now)
+	local count = sc.tricks
+	local renamed = sc.trick ~= "" and sc.trick ~= lastLabel
+	local new = renamed and (count == nil or count ~= lastCount or #tricks == 0)
+	if renamed then
+		lastLabel = sc.trick
+		local info = { base = TrickName(sc.trick), label = sc.trick }
+		if sc.jump then
+			if sc.air then
+				info.jump = sc.jump
+			else
+				groundTrick = { info = info, jump = sc.jump, at = now }
+			end
+		end
+		local top = trickInfo[#tricks]
+		if not new and top then
+			info.jump = info.jump or top.jump
+			tricks[#tricks], trickInfo[#tricks] = info.base, info
+		elseif top and top.base == nil and info.jump and top.jump == info.jump then
+			-- A spin called before its trick: the trick takes its row.
+			tricks[#tricks], trickInfo[#tricks] = info.base, info
+		else
+			Push(info.base, info, now)
+		end
+	elseif count and count ~= lastCount and sc.trick ~= "" then
+		-- The same trick again.
+		local info = { base = TrickName(sc.trick), label = sc.trick, jump = sc.air and sc.jump or nil }
+		if sc.jump and not sc.air then groundTrick = { info = info, jump = sc.jump, at = now } end
+		Push(info.base, info, now)
+	end
+	lastCount = count
+
+	if not sc.jump or not cv_spin:GetBool() then return end
+	-- A trick from just before the pop belongs to the jump that followed it.
+	if groundTrick and sc.air then
+		if sc.jump == groundTrick.jump + 1 and now - groundTrick.at <= POP then groundTrick.info.jump = sc.jump end
+		groundTrick = nil
+	end
+	local spin = sc.spin or 0
+	local mine = false
+	for _, info in ipairs(trickInfo) do
+		if info.jump == sc.jump then mine = true end
+	end
+	-- A spin with no trick called gets a row of its own.
+	if not mine and sc.air and spin ~= 0 then
+		Push("", { base = nil, jump = sc.jump }, now)
+	end
+	local want = GetConVar("skate3_stance")
+	local opts = {
+		name = function(id) return Known()[id] end,
+		goofy = not want or want:GetString() ~= "regular",
+		fakie = sc.takeoff_fakie, switch = sc.takeoff_switch,
+		flip = cv_spin_flip:GetBool(),
+	}
+	for i, info in ipairs(trickInfo) do
+		if info.jump == sc.jump then
+			tricks[i] = Spin.Name(info.base, spin, opts) or info.base or ""
+		end
+	end
+end
+
 -- Works out this frame's view from the engine's score.
 local function Update(pose)
 	view = nil
@@ -270,6 +427,7 @@ local function Update(pose)
 	local sc = pose.score
 	local now = RealTime()
 	local bailing = pose.state and pose.state:find("^Wipeout") ~= nil
+	WatchLanding(pose, now)
 	if Meat.Enabled() then
 		view = MeatView(now)
 		if view then
@@ -289,20 +447,38 @@ local function Update(pose)
 				flash, seenAt = nil, -math.huge
 			elseif sc.line <= last.line + 0.5 and last.sequence > 0.5 then
 				-- A trick on its own, not part of a line: it scores but never banks.
-				flash = { text = "+" .. Points(last.sequence), value = last.sequence, good = true, at = now }
+				-- What it paid, the landing's own points included.
+				local paid = sc.sequence > 0.5 and sc.sequence or last.sequence
+				if paid ~= lastSeq then lastSeq, scoreAt = paid, now end
+				flash = { text = "+" .. Points(paid), value = paid, good = true, at = now }
 			end
 		end
 	end
 	last = { banked = sc.banked, active = sc.active, sequence = sc.sequence, line = sc.line }
 
+	-- A new landing: CLEAN or SKETCHY flashes by the score (older modules
+	-- without the counter just never show either).
+	if sc.landings and sc.landings ~= landings then
+		if landings then landing, landAt = sc.landing or 0, now end
+		landings = sc.landings
+	end
+
 	local live = sc.active or sc.timer > 0
 	Distances(pose, sc, bailing, now)
 	if live then
-		if not wasLive then tricks, trickAt, lastLabel, lastSeq, readouts, lastMult, tierAt = {}, {}, "", 0, {}, 1, -math.huge end
+		if not wasLive then
+			-- A fresh line. The engine still holds the last line's trick name,
+			-- so lastLabel stays: only a trick called from now on gets a row
+			-- (else the old trick showed again as the score came back).
+			tricks, trickAt, trickInfo, lastSeq, readouts, lastMult, tierAt = {}, {}, {}, 0, {}, 1, -math.huge
+			lastName, lastTrick, seqEndAt = nil, "", nil
+		end
+		if sc.active then seqEndAt = nil elseif not seqEndAt then seqEndAt = now end
+		lineMult = sc.multiplier
 		seenAt = now
 		shown = sc.line + (sc.active and sc.sequence or 0)
-		if sc.trick ~= "" then lastTrick = sc.trick end
-		if sc.active and sc.sequence > 0 then
+		-- Once it's landed too: that's when the landing's own points join.
+		if sc.sequence > 0 then
 			if sc.sequence ~= lastSeq then scoreAt = now end
 			lastSeq = sc.sequence
 		end
@@ -310,15 +486,10 @@ local function Update(pose)
 		-- reaching x2 or x3 (not the half steps between) sets off the glow and flash
 		if sc.multiplier >= 2 and math.floor(math.min(sc.multiplier, 3)) > math.floor(math.min(lastMult, 3)) then tierAt = now end
 		lastMult = sc.multiplier
-		if sc.trick ~= "" and sc.trick ~= lastLabel then
-			lastLabel = sc.trick
-			tricks[#tricks + 1] = TrickName(sc.trick)
-			trickAt[#tricks] = now
-			if #tricks > 3 then
-				table.remove(tricks, 1)
-				table.remove(trickAt, 1)
-			end
-		end
+		UpdateStack(sc, now)
+		local top = trickInfo[#trickInfo]
+		if top and top.label then lastTrick = top.label end
+		if tricks[#tricks] and tricks[#tricks] ~= "" then lastName = tricks[#tricks] end
 	end
 	wasLive = live
 	local age = now - math.max(seenAt, flash and flash.at or -math.huge)
@@ -339,7 +510,7 @@ local function Update(pose)
 		-- The same as a bare number, for fonts with only digits.
 		value = math.floor((showFlash and flash.value or shown) + 0.5),
 		good = not showFlash or flash.good,
-		trick = TrickName(lastTrick),
+		trick = lastName or TrickName(lastTrick),
 		-- Skate 3's look: the stack of this line's tricks, the last trick
 		-- sequence's score and the line's total, and "FAKIE" when rolling backwards.
 		tricks = tricks,
@@ -348,6 +519,10 @@ local function Update(pose)
 		scoreAt = scoreAt,
 		multAt = multAt,
 		tierAt = tierAt,
+		landing = landing,
+		seqEndAt = live and seqEndAt or nil,
+		lineMult = lineMult,
+		landAt = landAt,
 		sequence = Points(lastSeq > 0 and lastSeq or shown),
 		line = Points(shown),
 		stance = Stance(pose, sc),
@@ -418,17 +593,9 @@ end
 
 function Score.MarkerHold() end
 
--- The Skate 3 and minimal looks put the toast over the score, the HL2 look in
--- a small panel above its health row.
-local function MinimalToast(x, y, s)
-	local text, alpha = UI.CurrentToast()
-	if not text then return end
-	Fonts()
-	local r = 9 * s
-	Disc(x + r, y, r, ColorAlpha(DISC, DISC.a * alpha))
-	Arc(x + r, y, r - 3 * s, r, 1, ColorAlpha(RING, RING.a * alpha))
-	Shadowed(text, FONT.trick, x + 2 * r + 8 * s, y, WHITE, alpha, TEXT_ALIGN_LEFT)
-end
+-- The Skate 3 and minimal looks put the toast top centre (cl_ui.lua
+-- UI.DrawToast), clear of the score; the HL2 look in a small panel above its
+-- health row.
 
 local function HL2Toast()
 	local text, alpha = UI.CurrentToast()
@@ -471,15 +638,17 @@ function Score.Draw(pose)
 	end
 	if style == "skate3" then
 		-- On screen the score sits bottom left; in the world it's drawn by DrawWorld.
-		UI.BeginBottomLeft()
+		local sc = UI.BeginBottomLeft()
+		local drop = view and not view.meat and Score.Thump(view.now) or 0
+		if drop > 0 then UI.Begin(0, ScrH() - 720 * sc + drop * sc, sc) end
 		if view and not menu and not UI.World() then Skate3.Draw(view) end
-		local text, alpha = UI.CurrentToast()
-		if text then Skate3.Toast(text, alpha) end
+		UI.DrawToast()
 	else
 		local s = ScrH() / 1080
 		local cx, cy = 150 * s, ScrH() - 150 * s
+		if view and not view.meat then cy = cy + Score.Thump(view.now) * ScrH() / 720 end
 		if view and not menu and not UI.World() then Minimal(view, cx, cy, s) end
-		MinimalToast(cx - 34 * s, cy - 56 * s, s)
+		UI.DrawToast()
 	end
 end
 
@@ -498,7 +667,7 @@ function Score.DrawWorld(pos)
 	if UI.Style() == "skate3" then
 		-- The disc's centre at the plane's origin.
 		cam.Start3D2D(pos + worldOffset, Angle(0, yaw - 90, 90), 0.1)
-		UI.Begin(-164, -604, 1, true)
+		UI.Begin(-164, -604 + (view.meat and 0 or Score.Thump(view.now)), 1, true)
 		Skate3.Draw(view)
 	else
 		local s = ScrH() / 1080
@@ -512,9 +681,13 @@ end
 function Score.Reset()
 	Meat.Reset()
 	last, flash, shown, lastTrick, seenAt, view, worldOffset = nil, nil, 0, "", -math.huge, nil, nil
-	tricks, trickAt, lastLabel, lastSeq, wasLive = {}, {}, "", 0, false
+	tricks, trickAt, trickInfo, lastLabel, lastSeq, wasLive = {}, {}, {}, "", 0, false
+	lastName, lastCount, groundTrick = nil, nil, nil
 	scoreAt, multAt, lastMult, tierAt = -math.huge, -math.huge, 1, -math.huge
+	landing, landAt, landings = 0, -math.huge, nil
+	seqEndAt, lineMult = nil, 1
 	readouts, airFrom, manualLast = {}, nil, nil
+	thumpAt, thumpSize, thumpTop, thumpLast = -math.huge, 1, nil, nil
 end
 
 return Score
